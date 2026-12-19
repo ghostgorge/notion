@@ -1,0 +1,175 @@
+# 位面 - 一键部署
+#   cp .env.example .env   # 修改密码与密钥
+#   docker compose up -d
+# 访问 http://<服务器 IP>:${HTTP_PORT:-80}
+
+name: weimian
+
+x-server-env: &server-env
+  DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-weimian}:${POSTGRES_PASSWORD:?请在 .env 中设置 POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-weimian}
+  SECRET_KEY: ${SECRET_KEY:?请在 .env 中设置 SECRET_KEY}
+  COOKIE_SECURE: ${COOKIE_SECURE:-false}
+  ADMIN_EMAIL: ${ADMIN_EMAIL:-}
+  ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+  ADMIN_NAME: ${ADMIN_NAME:-管理员}
+  STORAGE_DRIVER: ${STORAGE_DRIVER:-local}
+  STORAGE_LOCAL_DIR: /data/files
+  S3_ENDPOINT: ${S3_ENDPOINT:-}
+  S3_ACCESS_KEY: ${S3_ACCESS_KEY:-}
+  S3_SECRET_KEY: ${S3_SECRET_KEY:-}
+  S3_BUCKET: ${S3_BUCKET:-weimian}
+  S3_SECURE: ${S3_SECURE:-false}
+  MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-200}
+  DEFAULT_PAGE_LEVEL: ${DEFAULT_PAGE_LEVEL:-edit}
+  DB_POOL_SIZE: ${DB_POOL_SIZE:-10}
+  DB_MAX_OVERFLOW: ${DB_MAX_OVERFLOW:-10}
+  AI_ENABLED: ${AI_ENABLED:-false}
+  AI_BASE_URL: ${AI_BASE_URL:-}
+  AI_API_KEY: ${AI_API_KEY:-}
+  AI_MODEL: ${AI_MODEL:-}
+  EMBEDDING_ENABLED: ${EMBEDDING_ENABLED:-false}
+  EMBEDDING_BASE_URL: ${EMBEDDING_BASE_URL:-}
+  EMBEDDING_API_KEY: ${EMBEDDING_API_KEY:-}
+  EMBEDDING_MODEL: ${EMBEDDING_MODEL:-bge-m3}
+  EMBEDDING_DIM: ${EMBEDDING_DIM:-1024}
+  EMBEDDING_BATCH: ${EMBEDDING_BATCH:-16}
+  CHUNK_SIZE: ${CHUNK_SIZE:-600}
+  CHUNK_OVERLAP: ${CHUNK_OVERLAP:-80}
+  RAG_TOP_K: ${RAG_TOP_K:-8}
+  RAG_MAX_CONTEXT_CHARS: ${RAG_MAX_CONTEXT_CHARS:-9000}
+  PUBLIC_URL: ${PUBLIC_URL:-}
+  WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-2}
+  OCR_ENABLED: ${OCR_ENABLED:-true}
+  OCR_LANGUAGES: ${OCR_LANGUAGES:-chi_sim+eng}
+  ASR_ENABLED: ${ASR_ENABLED:-false}
+  ASR_BASE_URL: ${ASR_BASE_URL:-}
+  ASR_API_KEY: ${ASR_API_KEY:-}
+  ASR_MODEL: ${ASR_MODEL:-whisper-1}
+  ASR_LANGUAGE: ${ASR_LANGUAGE:-zh}
+  LDAP_ENABLED: ${LDAP_ENABLED:-false}
+  LDAP_URL: ${LDAP_URL:-}
+  LDAP_START_TLS: ${LDAP_START_TLS:-false}
+  LDAP_BIND_DN: ${LDAP_BIND_DN:-}
+  LDAP_BIND_PASSWORD: ${LDAP_BIND_PASSWORD:-}
+  LDAP_BASE_DN: ${LDAP_BASE_DN:-}
+  LDAP_USER_FILTER: ${LDAP_USER_FILTER:-}
+  LDAP_EMAIL_ATTR: ${LDAP_EMAIL_ATTR:-mail}
+  LDAP_NAME_ATTR: ${LDAP_NAME_ATTR:-displayName}
+  LDAP_SYNC_GROUPS: ${LDAP_SYNC_GROUPS:-false}
+  OIDC_ENABLED: ${OIDC_ENABLED:-false}
+  OIDC_ISSUER: ${OIDC_ISSUER:-}
+  OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-}
+  OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-}
+  OIDC_SCOPES: ${OIDC_SCOPES:-openid profile email}
+  OIDC_BUTTON_TEXT: ${OIDC_BUTTON_TEXT:-企业统一登录}
+  OIDC_ALLOWED_DOMAINS: ${OIDC_ALLOWED_DOMAINS:-}
+  SSO_AUTO_CREATE: ${SSO_AUTO_CREATE:-true}
+  WEBHOOK_ALLOWED_PREFIXES: ${WEBHOOK_ALLOWED_PREFIXES:-}
+  AUDIT_RETENTION_DAYS: ${AUDIT_RETENTION_DAYS:-365}
+  TZ: ${TZ:-Asia/Shanghai}
+
+services:
+  postgres:
+    # 含 pgvector 扩展的 PostgreSQL 16（语义检索所需）
+    image: ${POSTGRES_IMAGE:-pgvector/pgvector:pg16}
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-weimian}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB:-weimian}
+      TZ: ${TZ:-Asia/Shanghai}
+    command:
+      - postgres
+      - -c
+      - max_connections=200
+      - -c
+      - shared_buffers=512MB
+      - -c
+      - effective_cache_size=2GB
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  api:
+    image: weimian/server:${WEIMIAN_VERSION:-latest}
+    build:
+      context: ./server
+      args:
+        PIP_INDEX_URL: ${PIP_INDEX_URL:-https://pypi.org/simple}
+    command: ["api"]
+    restart: unless-stopped
+    environment:
+      <<: *server-env
+      API_WORKERS: ${API_WORKERS:-4}
+    volumes:
+      - files:/data/files
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 15s
+
+  collab:
+    image: weimian/server:${WEIMIAN_VERSION:-latest}
+    command: ["collab"]
+    restart: unless-stopped
+    environment:
+      <<: *server-env
+    depends_on:
+      api:
+        condition: service_healthy   # 等 api 完成数据库迁移
+    stop_grace_period: 30s           # 停止前把内存中的文档写回数据库
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  worker:
+    image: weimian/worker:${WEIMIAN_VERSION:-latest}
+    build:
+      context: ./server
+      dockerfile: Dockerfile.worker
+      args:
+        PIP_INDEX_URL: ${PIP_INDEX_URL:-https://pypi.org/simple}
+        APT_MIRROR: ${APT_MIRROR:-}
+    command: ["worker"]
+    restart: unless-stopped
+    environment:
+      <<: *server-env
+    volumes:
+      - files:/data/files
+    depends_on:
+      api:
+        condition: service_healthy   # 等 api 完成数据库迁移
+    stop_grace_period: 60s
+
+  web:
+    image: weimian/web:${WEIMIAN_VERSION:-latest}
+    build:
+      context: ./web
+      args:
+        NPM_REGISTRY: ${NPM_REGISTRY:-https://registry.npmjs.org}
+    restart: unless-stopped
+    environment:
+      MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-200}
+      TZ: ${TZ:-Asia/Shanghai}
+    ports:
+      - "${HTTP_PORT:-80}:80"
+    depends_on:
+      api:
+        condition: service_healthy
+      collab:
+        condition: service_healthy
+
+volumes:
+  pgdata:
+  files:

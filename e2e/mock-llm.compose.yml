@@ -1,0 +1,22 @@
+# 仅用于端到端测试：启动模拟大模型 / 向量服务，并让 api、collab、worker 使用它。
+#   COMPOSE_FILE=docker-compose.yml:docker-compose.https.yml:e2e/mock-llm.compose.yml docker compose up -d
+x-mock-ai: &mock-ai
+  AI_ENABLED: "true"
+  AI_BASE_URL: http://mockllm:9100/v1
+  AI_MODEL: mock-chat
+  EMBEDDING_ENABLED: "true"
+  EMBEDDING_MODEL: mock-embed
+  EMBEDDING_DIM: "1024"
+
+services:
+  mockllm:
+    image: weimian/server:${VERSION:-latest}
+    entrypoint: ["python", "/mock/mock-llm.py"]
+    volumes:
+      - ./e2e/mock-llm.py:/mock/mock-llm.py:ro
+  api:
+    environment: *mock-ai
+  collab:
+    environment: *mock-ai
+  worker:
+    environment: *mock-ai
