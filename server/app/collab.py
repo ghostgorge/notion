@@ -42,6 +42,7 @@ from pycrdt import (
 from sqlalchemy import update
 from sqlalchemy.dialects.postgresql import insert
 
+from . import events
 from .collab_client import internal_token
 from .config import get_settings
 from .content import write_json
@@ -98,6 +99,13 @@ async def save_state(page_id: uuid.UUID, doc: Doc) -> None:
 async def save_snapshot(page_id: uuid.UUID, doc: Doc, user_id: uuid.UUID | None) -> None:
     async with SessionLocal() as session:
         await snapshot(session, page_id, doc.get_update(), kind="auto", user_id=user_id)
+        # 正文变化的 Webhook 事件按快照的节奏（编辑结束或每 10 分钟）发送，而不是每次按键
+        page = await session.get(Page, page_id)
+        if page is not None and page.deleted_at is None:
+            actor = await session.get(User, user_id) if user_id else None
+            event = "row.updated" if page.kind == "row" else "page.updated"
+            await events.emit(session, event, page_id=page_id, actor=actor,
+                              data={**events.page_payload(page), "changed": ["content"]})
         await session.commit()
 
 

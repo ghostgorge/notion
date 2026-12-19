@@ -15,6 +15,10 @@ case "$1" in
       --ws-ping-interval 20 --ws-ping-timeout 20 --ws-max-size 33554432 \
       --proxy-headers --forwarded-allow-ips '*' --no-server-header
     ;;
+  worker)
+    # 后台任务：附件解析、OCR、语音转写、数据库自动化、Webhook 推送（可以启动多个副本）
+    exec python -m app.worker
+    ;;
   migrate)
     exec alembic upgrade head
     ;;

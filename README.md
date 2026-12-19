@@ -16,7 +16,7 @@
 |---|---|---|
 | 第一阶段 | 账号登录、页面树、块编辑器、实时协同、文件上传、全文搜索、Docker 部署、大模型接口预留 | ✅ 已完成 |
 | 第二阶段 | 数据库与多视图（表格/看板/日历/画廊/列表）、页面级权限与团队、评论与通知、历史版本、模板、导入导出 | ✅ 已完成 |
-| 第三阶段 | 多模态解析（OCR / 语音转文字）、自动化规则、API / Webhook、LDAP / SSO、审计日志 | 未开始 |
+| 第三阶段 | 多模态解析（OCR / 语音转文字）、自动化规则、API / Webhook、LDAP / SSO、审计日志 | ✅ 已完成 |
 | 第四阶段 | 内网大模型应用（问答、写作）、语义检索 | 未开始（接口已预留） |
 
 ### 第一阶段功能
@@ -62,6 +62,37 @@
 |---|---|
 | ![评论](docs/images/comments.png) | ![历史版本](docs/images/history.png) |
 
+### 第三阶段功能
+
+- **附件解析（多模态）**：上传到页面的文件由后台 worker 服务自动处理，结果可在页面右上角 📎「附件与识别结果」中查看、复制或一键插入正文，并纳入全文搜索（搜索结果会标出命中的附件）。
+  - 文本 / Markdown / CSV / JSON（自动识别 UTF-8 与 GBK 编码）、Word、Excel、PowerPoint（含表格与备注）：提取全部文字。
+  - PDF：读取文字层；扫描版（几乎没有文字）自动转成图片做 OCR，最多识别 `OCR_MAX_PAGES` 页。生成首页缩略图。
+  - 图片：Tesseract 识别中英文（`chi_sim+eng`），并生成缩略图。
+  - 音频 / 视频：ffmpeg 转成 16kHz 单声道后调用内网语音识别服务（OpenAI 兼容的 `/audio/transcriptions`，如 Whisper、FunASR、Xinference），视频另截取封面。默认关闭，配置 `ASR_*` 后启用。
+  - 处理失败会按 30 秒、60 秒……自动重试 3 次，也可手动「重新解析」。
+- **数据库自动化**：数据库工具栏「⚡ 自动化」。
+  - 触发：新建记录时；某个字段被修改时（可限定「变为某个值」）。
+  - 条件：等于 / 不等于 / 包含 / 为空 / 大于 / 小于 / 已勾选等，全部满足才执行。
+  - 动作：修改字段（可填「当天日期」「当前时间」「触发人」）、通知指定成员或某个成员字段中的人、推送到外部系统。
+  - 由后台执行，自动化自己产生的修改不会再次触发自动化，不会出现死循环。显示运行次数与最近一次错误。
+- **开放接口**：
+  - 接口文档：`/api/docs`（OpenAPI）。
+  - 个人 API 令牌（设置 → API 令牌）：只读或读写、可设有效期、随时吊销；令牌拥有与本人相同的页面权限，不能用来创建令牌或做管理操作。数据库只保存令牌的 SHA-256 摘要。
+  - 正文读写：`GET /api/pages/{id}/content?format=markdown|html|text|json`，`POST /api/pages/{id}/content`（Markdown / HTML / 文本，追加或替换），正在编辑的人会实时看到变化。
+- **Webhook**（设置 → Webhook，管理员）：订阅页面、记录、评论的新建 / 更新 / 删除以及附件解析完成事件，可限定某个页面及其子页面。请求带 `X-Weimian-Signature: sha256=HMAC(密钥, 时间戳.请求体)` 签名，失败自动重试 5 次，可查看推送记录并手动重新推送。可用 `WEBHOOK_ALLOWED_PREFIXES` 限制只能推送到指定的内网系统。正文编辑按「编辑结束或每 10 分钟」的节奏发送 `page.updated`，而不是每次按键。
+- **企业账号登录**：
+  - LDAP / Active Directory：登录框可输入域账号或邮箱，首次登录自动建档；可按 `memberOf` 自动同步团队。本地账号（如初始管理员）继续使用本地密码。
+  - OIDC 单点登录（Keycloak、Authing、IDaaS 等）：登录页显示「企业统一登录」按钮，使用授权码 + PKCE 流程；可限制邮箱域名，可选择是否自动开通账号。
+- **审计日志**（设置 → 审计日志，管理员）：记录登录 / 登录失败、修改密码、成员与团队变更、修改共享、导出页面与数据库、下载附件、彻底删除、令牌与 Webhook 变更等，含 IP 与客户端。可按操作、关键词、日期筛选并导出 CSV，默认保留 365 天。
+
+| 附件与识别结果 | 自动化 |
+|---|---|
+| ![附件](docs/images/attachments.png) | ![自动化](docs/images/automation-editor.png) |
+
+| Webhook 推送记录 | 审计日志 |
+|---|---|
+| ![Webhook](docs/images/webhooks.png) | ![审计日志](docs/images/audit.png) |
+
 ## 架构
 
 ```
@@ -69,8 +100,10 @@
                               ├── /api/*     ──▶ api（FastAPI，4 个进程）──┐
                               └── /collab/*  ──▶ collab（协同服务，单进程）─┤
                                                                          ▼
-                                                     postgres（业务数据 + 文档内容）
+                                                     postgres（业务数据 + 文档内容 + 任务队列）
                                                      files 数据卷 / S3（上传的文件）
+                                                                         ▲
+                     worker（后台任务：附件解析 / OCR / 语音转写 / 自动化 / Webhook）─┘
 ```
 
 | 组件 | 技术 |
@@ -81,6 +114,7 @@
 | 数据库 | PostgreSQL 16 |
 | 文件存储 | 本地数据卷（默认），或任意 S3 兼容对象存储 |
 | 网关 | Nginx，支持 HTTPS |
+| 后台任务 | 基于 PostgreSQL 的任务队列（`FOR UPDATE SKIP LOCKED`，可多副本）；Ubuntu 24.04 镜像内置 Tesseract（中英文）、ffmpeg、poppler |
 
 协同服务的设计要点：
 
@@ -111,7 +145,7 @@ docker compose up -d
 
 ```bash
 WEIMIAN_VERSION=1.0.0 ./scripts/offline-pack.sh
-# 生成 offline/weimian-1.0.0.tar.gz（约 210 MB，包含全部镜像）
+# 生成 offline/weimian-1.0.0.tar.gz（约 700 MB，包含全部镜像；其中 worker 镜像自带 OCR 与音视频处理工具）
 ```
 
 把安装包拷到内网服务器后执行：
@@ -153,6 +187,16 @@ tar xzf weimian-1.0.0.tar.gz && cd weimian-1.0.0
 | `API_WORKERS` | 4 | 接口服务进程数 |
 | `AI_ENABLED` | false | 是否开启大模型功能 |
 | `AI_BASE_URL` / `AI_MODEL` / `AI_API_KEY` | — | 大模型服务地址（OpenAI 兼容，如 `http://10.0.0.10:8000/v1`）、模型名、密钥 |
+| `PUBLIC_URL` | — | 对外访问地址，单点登录回调与 Webhook 中的页面链接会用到 |
+| `WORKER_CONCURRENCY` | 2 | 每个 worker 同时处理的任务数 |
+| `OCR_ENABLED` / `OCR_LANGUAGES` | true / chi_sim+eng | 图片与扫描版 PDF 的文字识别 |
+| `ASR_ENABLED` / `ASR_BASE_URL` / `ASR_MODEL` | false / — / whisper-1 | 音视频转文字服务（OpenAI 兼容，`ASR_BASE_URL` 为空时使用 `AI_BASE_URL`） |
+| `LDAP_ENABLED` / `LDAP_URL` / `LDAP_BIND_DN` / `LDAP_BIND_PASSWORD` / `LDAP_BASE_DN` | — | LDAP / AD 登录；`LDAP_USER_FILTER` 中的 `{login}` 替换为用户输入；`LDAP_SYNC_GROUPS=true` 按 memberOf 同步团队 |
+| `OIDC_ENABLED` / `OIDC_ISSUER` / `OIDC_CLIENT_ID` / `OIDC_CLIENT_SECRET` | — | OIDC 单点登录，回调地址为 `${PUBLIC_URL}/api/auth/oidc/callback`；`OIDC_ALLOWED_DOMAINS` 限制邮箱域名 |
+| `SSO_AUTO_CREATE` | true | 外部账号首次登录时自动开通 |
+| `WEBHOOK_ALLOWED_PREFIXES` | — | 只允许推送到这些地址前缀（逗号分隔） |
+| `AUDIT_RETENTION_DAYS` | 365 | 审计日志保留天数 |
+| `APT_MIRROR` | — | 构建 worker 镜像时使用的内网 Ubuntu 镜像源 |
 
 ### 日常运维
 
@@ -174,7 +218,8 @@ docker compose logs -f collab           # 查看协同服务日志
 
 | 测试 | 结果 |
 |---|---|
-| 后端自动化测试（51 项：账号、页面树、回收站、搜索、文件、AI 接口、协同协议；权限与团队、数据库字段/记录/视图、评论通知、历史版本、模板、导入导出、只读协同连接） | 全部通过 |
+| 后端自动化测试（67 项：账号、页面树、回收站、搜索、文件、AI 接口、协同协议；权限与团队、数据库字段/记录/视图、评论通知、历史版本、模板、导入导出、只读协同连接；附件解析（文本/GB18030、Word、PPT、PDF、图片 OCR、音频转写）、失败重试、自动化（条件、通知、防循环）、API 令牌、正文接口、Webhook 签名/重试/范围/地址白名单、LDAP（含过滤器注入）、OIDC（PKCE、state、域名限制）、审计日志、过期清理） | 全部通过 |
+| 第三阶段浏览器端到端测试（`e2e/phase3.mjs`）：上传 PDF 与图片后自动解析、OCR 文字插入页面、搜索命中附件文字、界面配置自动化并自动填写日期与通知、创建 API 令牌读写正文、Webhook 测试推送与失败记录、审计日志 | 全部通过（HTTPS） |
 | 第二阶段浏览器端到端测试（`e2e/phase2.mjs`）：模板建库、看板拖动、表格编辑与新建选项、公式、筛选、日历、记录页面、私人页面隔离、共享与通知、只读、@提及评论、版本恢复实时同步、导出导入 Word、导入 CSV、他人修改自动刷新 | 全部通过（HTTPS） |
 | 浏览器端到端测试：两人同时编辑、光标与头像、同时输入不丢字、粘贴图片、重新打开后内容仍在、搜索、回收站 | 全部通过（HTTP 与 HTTPS 下均通过） |
 | 编辑中重启协同服务 | 内容不丢失，浏览器自动重连后可继续编辑 |
@@ -204,6 +249,8 @@ cd web && npm install && npm run dev
 # 端到端测试与压测（针对已部署的系统）
 cd e2e && npm install && npx playwright install chromium
 BASE_URL=http://localhost ADMIN_EMAIL=... ADMIN_PASSWORD=... npm run smoke
+BASE_URL=http://localhost ADMIN_EMAIL=... ADMIN_PASSWORD=... node phase2.mjs
+BASE_URL=http://localhost ADMIN_EMAIL=... ADMIN_PASSWORD=... node phase3.mjs
 BASE_URL=http://localhost ADMIN_EMAIL=... ADMIN_PASSWORD=... EDITORS=100 READERS=300 npm run load
 ```
 
@@ -213,7 +260,13 @@ BASE_URL=http://localhost ADMIN_EMAIL=... ADMIN_PASSWORD=... EDITORS=100 READERS
 server/            Python 后端
   app/main.py      接口服务入口
   app/collab.py    实时协同服务
-  app/routers/     接口：auth、users、pages、files、ai
+  app/worker.py    后台任务进程（任务队列、重试、定期清理）
+  app/fileproc.py  附件解析：文字提取 / OCR / 语音转写 / 缩略图
+  app/automations.py  数据库自动化
+  app/events.py    业务事件与 Webhook
+  app/sso.py       LDAP 与 OIDC 单点登录
+  app/audit.py     审计日志
+  app/routers/     接口：auth、users、groups、pages、databases、rules、comments、versions、transfer、files、integrations、ai
   app/ai.py        大模型接入层（OpenAI 兼容）
   app/storage.py   文件存储（本地 / S3）
   alembic/         数据库迁移

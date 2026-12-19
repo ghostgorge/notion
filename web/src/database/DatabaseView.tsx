@@ -4,6 +4,7 @@ import { api, atLeast, download, type Database, type DbView, type Property, type
 import { usePages } from '../lib/pages'
 import { DbContext, type DbActions, type RowPatch } from './context'
 import Popover from './Popover'
+import AutomationsDialog from './AutomationsDialog'
 import { FILTER_OPS, GROUPABLE, TYPE_ICONS, opsFor, visibleRows, type Ctx } from './values'
 import { BoardView, CalendarView, GalleryView, ListView, TableView } from './views'
 
@@ -24,6 +25,7 @@ export default function DatabaseView({ databaseId }: { databaseId: string }) {
   const [search, setSearch] = useState('')
   const [pop, setPop] = useState<{ kind: 'filter' | 'sort' | 'props' | 'group' | 'addView' | 'viewMenu' | 'more'; anchor: HTMLElement } | null>(null)
   const [rowMenu, setRowMenu] = useState<{ row: Row; anchor: HTMLElement } | null>(null)
+  const [autoOpen, setAutoOpen] = useState(false)
   const pending = useRef(0)
   const { users } = usePages()
   const navigate = useNavigate()
@@ -217,6 +219,11 @@ export default function DatabaseView({ databaseId }: { databaseId: string }) {
             </button>
             {view.type === 'board' && <button onClick={(e) => setPop({ kind: 'group', anchor: e.currentTarget })}>分组</button>}
             <button onClick={(e) => setPop({ kind: 'props', anchor: e.currentTarget })}>字段</button>
+            {canEdit && (
+              <button title="自动化" onClick={() => setAutoOpen(true)}>
+                ⚡ 自动化
+              </button>
+            )}
             <button onClick={(e) => setPop({ kind: 'more', anchor: e.currentTarget })}>⋯</button>
             {canEdit && (
               <button className="btn primary small" onClick={() => createRow()}>
@@ -226,6 +233,7 @@ export default function DatabaseView({ databaseId }: { databaseId: string }) {
           </div>
         </div>
 
+        {autoOpen && <AutomationsDialog databaseId={databaseId} props={allProps} onClose={() => setAutoOpen(false)} />}
         {view.type === 'table' && <TableView {...viewProps} />}
         {view.type === 'board' && <BoardView {...viewProps} allProps={allProps} />}
         {view.type === 'calendar' && <CalendarView {...viewProps} allProps={allProps} />}

@@ -2,10 +2,11 @@
 
 import uuid
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from .. import audit
 from ..db import get_session
 from ..models import Group, GroupMember, PagePermission, User
 from ..schemas import GroupIn, GroupOut
@@ -55,19 +56,23 @@ async def _check_name(session: AsyncSession, name: str, exclude: uuid.UUID | Non
 
 
 @router.post("", response_model=GroupOut, status_code=201)
-async def create_group(body: GroupIn, _: User = Depends(admin_user), session: AsyncSession = Depends(get_session)):
+async def create_group(body: GroupIn, request: Request, admin: User = Depends(admin_user), session: AsyncSession = Depends(get_session)):
     name = body.name.strip()
     await _check_name(session, name)
     group = Group(name=name, description=body.description)
     session.add(group)
     await session.flush()
     await _set_members(session, group.id, body.member_ids)
+    audit.record(session, "group.create", user=admin, request=request, target_type="group", target_id=group.id, target_title=name,
+                 detail={"members": len(body.member_ids)})
     await session.commit()
     return await _out(session, group)
 
 
 @router.put("/{group_id}", response_model=GroupOut)
-async def update_group(group_id: uuid.UUID, body: GroupIn, _: User = Depends(admin_user), session: AsyncSession = Depends(get_session)):
+async def update_group(
+    group_id: uuid.UUID, body: GroupIn, request: Request, admin: User = Depends(admin_user), session: AsyncSession = Depends(get_session)
+):
     group = await session.get(Group, group_id)
     if group is None:
         raise HTTPException(404, "团队不存在")
@@ -76,15 +81,18 @@ async def update_group(group_id: uuid.UUID, body: GroupIn, _: User = Depends(adm
     group.name = name
     group.description = body.description
     await _set_members(session, group_id, body.member_ids)
+    audit.record(session, "group.update", user=admin, request=request, target_type="group", target_id=group_id, target_title=name,
+                 detail={"members": len(body.member_ids)})
     await session.commit()
     return await _out(session, group)
 
 
 @router.delete("/{group_id}", status_code=204)
-async def delete_group(group_id: uuid.UUID, _: User = Depends(admin_user), session: AsyncSession = Depends(get_session)):
+async def delete_group(group_id: uuid.UUID, request: Request, admin: User = Depends(admin_user), session: AsyncSession = Depends(get_session)):
     group = await session.get(Group, group_id)
     if group is None:
         raise HTTPException(404, "团队不存在")
     await session.execute(delete(PagePermission).where(PagePermission.subject_type == "group", PagePermission.subject_id == group_id))
+    audit.record(session, "group.delete", user=admin, request=request, target_type="group", target_id=group_id, target_title=group.name)
     await session.delete(group)
     await session.commit()

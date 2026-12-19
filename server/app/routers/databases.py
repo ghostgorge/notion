@@ -10,12 +10,12 @@ import uuid
 from datetime import UTC, datetime
 from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import Response
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from .. import pagesvc
+from .. import audit, events, pagesvc
 from ..db import get_session
 from ..dbschema import clean_values, text_value, validate_schema
 from ..models import DatabaseView, Page, User
@@ -221,6 +221,9 @@ async def create_row(db_id: uuid.UUID, body: RowIn, user: User = Depends(current
         properties=clean_values(db.db_schema, body.properties), position=position,
     )
     _touch(db, user)
+    await session.flush()
+    await session.refresh(row)
+    await events.row_event(session, "created", row, actor=user)
     await session.commit()
     await session.refresh(row)
     return _row_out(row)
@@ -238,18 +241,27 @@ async def update_row(row_id: uuid.UUID, body: RowIn, user: User = Depends(curren
     row, db = await _row(session, row_id)
     await require(session, user, db.id, "edit")
     fields = body.model_dump(exclude_unset=True)
+    before = {"title": row.title, **(row.properties or {})}
+    changed: list[str] = []
     if "title" in fields and body.title is not None:
+        if body.title != row.title:
+            changed.append("title")
         row.title = body.title
     if "icon" in fields:
         row.icon = body.icon
     if body.properties:
-        row.properties = {**(row.properties or {}), **clean_values(db.db_schema, body.properties)}
+        cleaned = clean_values(db.db_schema, body.properties)
+        changed += [k for k, v in cleaned.items() if (row.properties or {}).get(k) != v]
+        row.properties = {**(row.properties or {}), **cleaned}
     if body.before_id:
         row.position = await _position_before(session, db.id, body.before_id, row.id)
     elif body.to_end:
         row.position = await pagesvc.next_position(session, db.id)
     row.updated_at = datetime.now(UTC)
     row.updated_by = user.id
+    if changed:
+        await events.row_event(session, "updated", row, actor=user, changed=changed,
+                               before={k: before.get(k) for k in changed})
     await session.commit()
     await session.refresh(row)
     return _row_out(row)
@@ -259,6 +271,7 @@ async def update_row(row_id: uuid.UUID, body: RowIn, user: User = Depends(curren
 async def delete_row(row_id: uuid.UUID, user: User = Depends(current_user), session: AsyncSession = Depends(get_session)):
     row, db = await _row(session, row_id)
     await require(session, user, db.id, "edit")
+    await events.row_event(session, "deleted", row, actor=user)
     now = datetime.now(UTC)
     ids = await pagesvc.descendant_ids(session, row.id)
     await session.execute(update(Page).where(Page.id.in_(ids), Page.deleted_at.is_(None)).values(deleted_at=now, updated_by=user.id))
@@ -277,6 +290,9 @@ async def duplicate_row(row_id: uuid.UUID, user: User = Depends(current_user), s
         properties=dict(row.properties or {}), ydoc=state, position=row.position + 0.0001,
     )
     _touch(db, user)
+    await session.flush()
+    await session.refresh(copy_)
+    await events.row_event(session, "created", copy_, actor=user)
     await session.commit()
     await session.refresh(copy_)
     return _row_out(copy_)
@@ -313,12 +329,16 @@ def table_matrix(schema: dict, rows: list[Page], users: dict, related_titles: di
 @router.get("/databases/{db_id}/export")
 async def export_database(
     db_id: uuid.UUID,
+    request: Request,
     format: str = Query("csv", pattern="^(csv|xlsx)$"),
     user: User = Depends(current_user),
     session: AsyncSession = Depends(get_session),
 ):
     db = await _database(session, db_id)
     await require(session, user, db_id, "view")
+    audit.record(session, "database.export", user=user, request=request, target_type="page", target_id=db_id,
+                 target_title=db.title, detail={"format": format})
+    await session.commit()
     rows = await _rows(session, db_id)
     users = {str(u.id): u.name for u in (await session.execute(select(User))).scalars()}
     related_ids = set()

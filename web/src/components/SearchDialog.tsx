@@ -47,7 +47,7 @@ export default function SearchDialog({ onClose }: { onClose: () => void }) {
     <Modal onClose={onClose} width={620} className="search-modal">
       <input
         className="search-input"
-        placeholder="搜索页面标题和正文…"
+        placeholder="搜索页面标题、正文和附件内容…"
         value={q}
         autoFocus
         onChange={(e) => setQ(e.target.value)}
@@ -60,11 +60,16 @@ export default function SearchDialog({ onClose }: { onClose: () => void }) {
       <div className="search-results">
         {q.trim() && hits.length === 0 && <div className="muted empty">没有找到相关页面</div>}
         {hits.map((h, i) => (
-          <button key={h.id} className={`search-hit ${i === active ? 'active' : ''}`} onMouseEnter={() => setActive(i)} onClick={() => go(h)}>
+          <button key={h.id + (h.file_id ?? '')} className={`search-hit ${i === active ? 'active' : ''}`} onMouseEnter={() => setActive(i)} onClick={() => go(h)}>
             <span className="tree-icon">{h.icon || '📄'}</span>
             <span className="search-hit-body">
               <span className="search-hit-title">
                 <Highlight text={pageTitle(h.title)} q={q.trim()} />
+                {h.file_name && (
+                  <span className="search-file-tag" title="命中附件中的文字">
+                    📎 <Highlight text={h.file_name} q={q.trim()} />
+                  </span>
+                )}
               </span>
               {h.snippet && (
                 <span className="muted small search-snippet">

@@ -10,6 +10,7 @@ import RowProperties from '../database/RowProperties'
 import ShareDialog from './ShareDialog'
 import CommentsPanel from './CommentsPanel'
 import HistoryDialog from './HistoryDialog'
+import AttachmentsDialog from './AttachmentsDialog'
 
 const ICONS = ['📄', '📝', '📌', '📅', '📊', '📈', '📁', '📚', '💡', '🎯', '🚀', '✅', '⭐', '🔥', '🧩', '🛠', '🏷', '💬', '📣', '🔒', '🧪', '🗂', '🌐', '🏢']
 
@@ -29,7 +30,7 @@ export default function PageView() {
   const [menu, setMenu] = useState(false)
   const [summary, setSummary] = useState<{ loading: boolean; text: string } | null>(null)
   const [params, setParams] = useSearchParams()
-  const [panel, setPanel] = useState<'share' | 'history' | null>(null)
+  const [panel, setPanel] = useState<'share' | 'history' | 'files' | null>(null)
   const showComments = params.get('comments') === '1'
   const setShowComments = (on: boolean) => {
     const next = new URLSearchParams(params)
@@ -189,6 +190,11 @@ export default function PageView() {
             共享
           </button>
           {!isDb && (
+            <button className="icon-btn" title="附件与识别结果" onClick={() => setPanel('files')}>
+              📎
+            </button>
+          )}
+          {!isDb && (
             <button className={`icon-btn ${showComments ? 'on' : ''}`} title="评论" onClick={() => setShowComments(!showComments)}>
               💬
             </button>
@@ -335,6 +341,7 @@ export default function PageView() {
           }}
         />
       )}
+      {panel === 'files' && <AttachmentsDialog pageId={pageId} canEdit={canEdit} onClose={() => setPanel(null)} />}
       {panel === 'history' && (
         <HistoryDialog
           pageId={pageId}

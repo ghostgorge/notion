@@ -8,6 +8,7 @@ export interface User {
   is_active: boolean
   created_at: string
   last_login_at: string | null
+  auth_source?: 'local' | 'ldap' | 'oidc'
 }
 
 export interface Page {
@@ -199,6 +200,8 @@ export interface SearchHit {
   icon: string | null
   snippet: string
   updated_at: string
+  file_id?: string | null
+  file_name?: string | null
 }
 
 export interface UploadedFile {
@@ -207,13 +210,107 @@ export interface UploadedFile {
   mime: string
   size: number
   url: string
+  page_id: string | null
+  created_at: string
+  status: 'pending' | 'processing' | 'done' | 'failed' | 'skipped'
+  text_source: 'text' | 'pdf' | 'office' | 'ocr' | 'asr' | null
+  error: string | null
+  meta: { kind?: string; pages?: number; slides?: number; width?: number; height?: number; duration?: number }
+  thumbnail_url: string | null
+  text_length: number
+  uploaded_by: string | null
 }
 
 export interface PublicConfig {
   app_name: string
   ai_enabled: boolean
   max_upload_mb: number
+  ldap_enabled?: boolean
+  oidc_enabled?: boolean
+  oidc_button_text?: string
+  asr_enabled?: boolean
+  ocr_enabled?: boolean
 }
+
+export interface ApiToken {
+  id: string
+  name: string
+  prefix: string
+  scope: 'read' | 'write'
+  created_at: string
+  last_used_at: string | null
+  expires_at: string | null
+  token?: string
+}
+
+export interface Webhook {
+  id: string
+  name: string
+  url: string
+  events: string[]
+  root_page_id: string | null
+  enabled: boolean
+  created_at: string
+  secret: string
+}
+
+export interface WebhookDelivery {
+  id: string
+  event: string
+  status: 'pending' | 'success' | 'failed'
+  attempts: number
+  response_status: number | null
+  response_body: string | null
+  created_at: string
+  delivered_at: string | null
+  payload: Record<string, unknown>
+}
+
+export interface AuditEntry {
+  id: string
+  at: string
+  user_id: string | null
+  user_email: string
+  action: string
+  target_type: string | null
+  target_id: string | null
+  target_title: string
+  ip: string
+  user_agent: string
+  detail: Record<string, unknown>
+}
+
+export interface AutomationCondition {
+  property: string
+  op: string
+  value?: unknown
+}
+
+export interface AutomationAction {
+  type: 'set_property' | 'notify' | 'webhook'
+  property?: string
+  value?: unknown
+  users?: string[]
+  person_property?: string
+  message?: string
+  url?: string
+}
+
+export interface Automation {
+  id: string
+  database_id: string
+  name: string
+  enabled: boolean
+  trigger: { type: 'row_created' | 'property_changed'; property?: string; to?: unknown }
+  conditions: AutomationCondition[]
+  actions: AutomationAction[]
+  run_count: number
+  last_run_at: string | null
+  last_error: string | null
+  created_at: string
+}
+
+export type AutomationBody = Pick<Automation, 'name' | 'enabled' | 'trigger' | 'conditions' | 'actions'>
 
 const TOKEN_KEY = 'weimian.token'
 
@@ -351,6 +448,40 @@ export const api = {
     request<Row>('PATCH', `/api/rows/${id}`, body),
   deleteRow: (id: string) => request<void>('DELETE', `/api/rows/${id}`),
   duplicateRow: (id: string) => request<Row>('POST', `/api/rows/${id}/duplicate`),
+
+  pageFiles: (pageId: string) => request<UploadedFile[]>('GET', `/api/files/page/${pageId}`),
+  fileInfo: (id: string) => request<UploadedFile>('GET', `/api/files/${id}/info`),
+  fileText: (id: string) => request<{ id: string; name: string; status: string; text_source: string | null; text: string }>('GET', `/api/files/${id}/text`),
+  reprocessFile: (id: string) => request<UploadedFile>('POST', `/api/files/${id}/reprocess`),
+  appendContent: (pageId: string, content: string, format: 'markdown' | 'text' = 'markdown') =>
+    request<{ content: string }>('POST', `/api/pages/${pageId}/content`, { content, format, mode: 'append' }),
+
+  automations: (dbId: string) => request<Automation[]>('GET', `/api/databases/${dbId}/automations`),
+  createAutomation: (dbId: string, body: AutomationBody) => request<Automation>('POST', `/api/databases/${dbId}/automations`, body),
+  updateAutomation: (id: string, body: AutomationBody) => request<Automation>('PUT', `/api/automations/${id}`, body),
+  deleteAutomation: (id: string) => request<void>('DELETE', `/api/automations/${id}`),
+
+  tokens: () => request<ApiToken[]>('GET', '/api/tokens'),
+  createToken: (body: { name: string; scope: 'read' | 'write'; expires_days?: number | null }) => request<ApiToken>('POST', '/api/tokens', body),
+  revokeToken: (id: string) => request<void>('DELETE', `/api/tokens/${id}`),
+
+  webhookEvents: () => request<string[]>('GET', '/api/webhooks/events'),
+  webhooks: () => request<Webhook[]>('GET', '/api/webhooks'),
+  createWebhook: (body: Pick<Webhook, 'name' | 'url' | 'events' | 'root_page_id' | 'enabled'>) => request<Webhook>('POST', '/api/webhooks', body),
+  updateWebhook: (id: string, body: Pick<Webhook, 'name' | 'url' | 'events' | 'root_page_id' | 'enabled'>) =>
+    request<Webhook>('PUT', `/api/webhooks/${id}`, body),
+  deleteWebhook: (id: string) => request<void>('DELETE', `/api/webhooks/${id}`),
+  rotateWebhookSecret: (id: string) => request<Webhook>('POST', `/api/webhooks/${id}/rotate-secret`),
+  testWebhook: (id: string) => request<WebhookDelivery>('POST', `/api/webhooks/${id}/test`),
+  deliveries: (id: string) => request<WebhookDelivery[]>('GET', `/api/webhooks/${id}/deliveries`),
+  redeliver: (id: string) => request<WebhookDelivery>('POST', `/api/webhooks/deliveries/${id}/redeliver`),
+
+  auditLogs: (params: Record<string, string | number | undefined>) => {
+    const q = new URLSearchParams()
+    for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== '') q.set(k, String(v))
+    return request<{ total: number; items: AuditEntry[] }>('GET', `/api/audit-logs?${q}`)
+  },
+  auditActions: () => request<string[]>('GET', '/api/audit-logs/actions'),
 
   summarize: (pageId: string) => request<{ content: string }>('POST', `/api/ai/pages/${pageId}/summarize`),
 }

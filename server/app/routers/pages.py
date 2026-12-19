@@ -1,14 +1,16 @@
 import uuid
 from datetime import UTC, datetime
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from .. import pagesvc
-from ..content import markdown_to_json
+from .. import audit, events, pagesvc
+from .. import collab_client
+from ..content import doc_to_json, html_to_json, json_to_html, json_to_markdown, markdown_to_json, text_to_json
+from ..ydoc_utils import doc_from_state
 from ..db import get_session
-from ..models import Favorite, Group, Notification, Page, PageContent, PagePermission, User
+from ..models import File, Favorite, Group, Notification, Page, PageContent, PagePermission, User
 from ..permissions import LEVELS, Resolver, at_least, default_level, require, source_page, subject_for
 from ..schemas import (
     PageCreate,
@@ -17,6 +19,8 @@ from ..schemas import (
     PageOut,
     PageUpdate,
     PermissionEntry,
+    ContentIn,
+    ContentOut,
     SearchHit,
     SharingIn,
     SharingOut,
@@ -62,6 +66,9 @@ async def create_page(body: PageCreate, user: User = Depends(current_user), sess
     else:
         nodes = body.content if body.content is not None else (markdown_to_json(body.markdown) if body.markdown else None)
         page = await pagesvc.new_page(session, user, nodes=nodes, **common)
+    await session.flush()
+    await session.refresh(page)
+    await events.emit(session, "page.created", page_id=page.id, data=events.page_payload(page), actor=user)
     await session.commit()
     await session.refresh(page)
     r = await _resolver(session, user)
@@ -102,10 +109,13 @@ async def update_page(
 ):
     page = await pagesvc.live_page(session, page_id)
     level = await require(session, user, page_id, "edit")
-    for key, value in body.model_dump(exclude_unset=True).items():
+    fields = body.model_dump(exclude_unset=True)
+    for key, value in fields.items():
         setattr(page, key, value)
     page.updated_by = user.id
     page.updated_at = datetime.now(UTC)
+    if page.kind != "row":
+        await events.emit(session, "page.updated", page_id=page.id, data={**events.page_payload(page), "changed": sorted(fields)}, actor=user)
     await session.commit()
     return pagesvc.page_out(page, level=level)
 
@@ -152,8 +162,9 @@ async def move_page(
 @router.delete("/pages/{page_id}", status_code=204)
 async def trash_page(page_id: uuid.UUID, user: User = Depends(current_user), session: AsyncSession = Depends(get_session)):
     """移入回收站：页面和全部子页面一起标记删除，可以整体恢复。"""
-    await pagesvc.live_page(session, page_id)
+    page = await pagesvc.live_page(session, page_id)
     await require(session, user, page_id, "edit")
+    await events.emit(session, "row.deleted" if page.kind == "row" else "page.deleted", page_id=page_id, data=events.page_payload(page), actor=user)
     ids = await pagesvc.descendant_ids(session, page_id)
     now = datetime.now(UTC)
     await session.execute(
@@ -202,12 +213,15 @@ async def restore_page(page_id: uuid.UUID, user: User = Depends(current_user), s
 
 
 @router.delete("/pages/{page_id}/permanent", status_code=204)
-async def delete_permanently(page_id: uuid.UUID, user: User = Depends(current_user), session: AsyncSession = Depends(get_session)):
+async def delete_permanently(
+    page_id: uuid.UUID, request: Request, user: User = Depends(current_user), session: AsyncSession = Depends(get_session)
+):
     page = await _trashed_root(session, page_id)
     level = await require(session, user, page_id, "edit")
     if level != "full" and page.created_by != user.id:
         raise HTTPException(403, "只有创建者或拥有「完全控制」权限的人可以彻底删除")
     await session.execute(delete(Page).where(Page.id == page_id))  # 子页面通过外键级联删除
+    audit.record(session, "page.delete_permanently", user=user, request=request, target_type="page", target_id=page_id, target_title=page.title)
     await session.commit()
 
 
@@ -283,7 +297,11 @@ async def get_sharing(page_id: uuid.UUID, user: User = Depends(current_user), se
 
 @router.put("/pages/{page_id}/sharing", response_model=SharingOut)
 async def set_sharing(
-    page_id: uuid.UUID, body: SharingIn, user: User = Depends(current_user), session: AsyncSession = Depends(get_session)
+    page_id: uuid.UUID,
+    body: SharingIn,
+    request: Request,
+    user: User = Depends(current_user),
+    session: AsyncSession = Depends(get_session),
 ):
     page = await pagesvc.live_page(session, page_id)
     if page.kind == "row":
@@ -313,6 +331,8 @@ async def set_sharing(
             session.add(PagePermission(page_id=page_id, subject_type=stype, subject_id=sid, level=e.level))
             if stype == "user" and sid != user.id and sid not in old_users:
                 session.add(Notification(user_id=sid, type="share", page_id=page_id, actor_id=user.id, body=e.level))
+    audit.record(session, "page.share", user=user, request=request, target_type="page", target_id=page_id, target_title=page.title,
+                 detail={"mode": body.mode, "entries": [{"type": t, "id": str(i) if i else None, "level": e.level} for (t, i), e in added.items()]})
     await session.commit()
     return await get_sharing(page_id, user, session)
 
@@ -350,4 +370,75 @@ async def search(
         hits.append(SearchHit(id=p.id, title=p.title, icon=p.icon, snippet=_snippet(body or "", q), updated_at=p.updated_at))
         if len(hits) >= 30:
             break
+    # 附件中的文字（PDF、Office、图片 OCR、音视频转写）
+    files = await session.execute(
+        select(File, Page)
+        .join(Page, Page.id == File.page_id)
+        .where(Page.deleted_at.is_(None), or_(File.name.ilike(pattern), File.extracted_text.ilike(pattern)))
+        .order_by(File.created_at.desc())
+        .limit(100)
+    )
+    file_hits = 0
+    for f, p in files.all():
+        if file_hits >= 20 or not at_least(r.level(p.id), "view"):
+            continue
+        hits.append(SearchHit(
+            id=p.id, title=p.title, icon=p.icon, updated_at=f.created_at,
+            snippet=_snippet(f.extracted_text or "", q) if (f.extracted_text and q.lower() in f.extracted_text.lower()) else "",
+            file_id=f.id, file_name=f.name,
+        ))
+        file_hits += 1
     return hits
+
+
+# ------------------------------------------------------------------ 正文读写（开放接口）
+
+
+@router.get("/pages/{page_id}/content", response_model=ContentOut)
+async def get_content(
+    page_id: uuid.UUID,
+    format: str = Query("markdown", pattern="^(markdown|html|text|json)$"),
+    user: User = Depends(current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    """读取页面正文，可选 markdown / html / text / json（ProseMirror 结构）。"""
+    page = await pagesvc.live_page(session, page_id)
+    await require(session, user, page_id, "view")
+    state = await pagesvc.latest_state(session, page_id)
+    nodes = doc_to_json(doc_from_state(state))
+    out = ContentOut(id=page.id, title=page.title, format=format)
+    if format == "markdown":
+        out.content = json_to_markdown(nodes)
+    elif format == "html":
+        out.content = json_to_html(nodes)
+    elif format == "text":
+        content = await session.get(PageContent, page_id)
+        out.content = content.text if content else ""
+    else:
+        out.nodes = nodes
+    return out
+
+
+@router.post("/pages/{page_id}/content", response_model=ContentOut)
+async def write_content(
+    page_id: uuid.UUID, body: ContentIn, user: User = Depends(current_user), session: AsyncSession = Depends(get_session)
+):
+    """写入页面正文：mode=append 追加到末尾，mode=replace 替换全部内容。正在编辑的人会实时看到变化。"""
+    page = await pagesvc.live_page(session, page_id)
+    await require(session, user, page_id, "edit")
+    if body.nodes is not None:
+        nodes = body.nodes
+    elif body.format == "html":
+        nodes = html_to_json(body.content or "")
+    elif body.format == "text":
+        nodes = text_to_json(body.content or "")
+    else:
+        nodes = markdown_to_json(body.content or "")
+    await collab_client.write_content(session, page_id, nodes, replace=body.mode == "replace")
+    page = await session.get(Page, page_id)
+    page.updated_at = datetime.now(UTC)
+    page.updated_by = user.id
+    if page.kind != "row":
+        await events.emit(session, "page.updated", page_id=page.id, data={**events.page_payload(page), "changed": ["content"]}, actor=user)
+    await session.commit()
+    return await get_content(page_id, "markdown", user, session)

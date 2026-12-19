@@ -16,6 +16,7 @@ class UserOut(ORM):
     is_active: bool
     created_at: datetime
     last_login_at: datetime | None = None
+    auth_source: str = "local"
 
 
 class LoginIn(BaseModel):
@@ -233,6 +234,24 @@ class SearchHit(BaseModel):
     icon: str | None
     snippet: str
     updated_at: datetime
+    # 命中的是页面中的附件时
+    file_id: uuid.UUID | None = None
+    file_name: str | None = None
+
+
+class ContentOut(BaseModel):
+    id: uuid.UUID
+    title: str
+    format: str
+    content: str = ""
+    nodes: list[dict] | None = None
+
+
+class ContentIn(BaseModel):
+    format: str = Field(default="markdown", pattern="^(markdown|html|text)$")
+    content: str | None = Field(default=None, max_length=2_000_000)
+    nodes: list[dict] | None = None
+    mode: str = Field(default="append", pattern="^(append|replace)$")
 
 
 class FileOut(ORM):
@@ -243,6 +262,21 @@ class FileOut(ORM):
     page_id: uuid.UUID | None
     created_at: datetime
     url: str = ""
+    status: str = "pending"
+    text_source: str | None = None
+    error: str | None = None
+    meta: dict = {}
+    thumbnail_url: str | None = None
+    text_length: int = 0
+    uploaded_by: uuid.UUID | None = None
+
+
+class FileText(BaseModel):
+    id: uuid.UUID
+    name: str
+    status: str
+    text_source: str | None
+    text: str
 
 
 class ChatMessage(BaseModel):

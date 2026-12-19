@@ -8,7 +8,7 @@ from pydantic import BaseModel
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from .. import pagesvc
+from .. import events, pagesvc
 from ..db import get_session
 from ..models import Comment, Notification, Page, User
 from ..permissions import at_least, page_level, require, subject_for
@@ -64,6 +64,13 @@ async def add_comment(
         for uid in participants - notified - {None}:
             notified.add(uid)
             await _notify(session, uid, "reply", page_id, user, body.body)
+    await session.flush()
+    page = await session.get(Page, page_id)
+    await events.emit(session, "comment.created", page_id=page_id, actor=user, data={
+        "id": str(comment.id), "page_id": str(page_id), "page_title": page.title if page else "",
+        "parent_id": str(comment.parent_id) if comment.parent_id else None, "body": comment.body,
+        "url": events.page_url(page_id),
+    })
     await session.commit()
     await session.refresh(comment)
     return comment

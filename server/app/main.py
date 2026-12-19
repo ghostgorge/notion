@@ -9,7 +9,7 @@ from sqlalchemy.exc import IntegrityError
 from .bootstrap import ensure_admin
 from .config import get_settings
 from .db import SessionLocal, engine
-from .routers import ai, auth, comments, databases, files, groups, pages, transfer, users, versions
+from .routers import ai, auth, comments, databases, files, groups, integrations, pages, rules, transfer, users, versions
 from .storage import get_storage
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
@@ -29,7 +29,7 @@ async def lifespan(_: FastAPI):
 
 app = FastAPI(title=f"{get_settings().app_name} API", lifespan=lifespan, docs_url="/api/docs", openapi_url="/api/openapi.json")
 
-for module in (auth, users, groups, pages, databases, comments, versions, transfer, files, ai):
+for module in (auth, users, groups, pages, databases, rules, comments, versions, transfer, files, integrations, ai):
     app.include_router(module.router)
 
 
@@ -54,4 +54,13 @@ async def health():
 @app.get("/api/config")
 async def public_config():
     s = get_settings()
-    return {"app_name": s.app_name, "ai_enabled": s.ai_enabled, "max_upload_mb": s.max_upload_mb}
+    return {
+        "app_name": s.app_name,
+        "ai_enabled": s.ai_enabled,
+        "max_upload_mb": s.max_upload_mb,
+        "ldap_enabled": s.ldap_enabled,
+        "oidc_enabled": s.oidc_enabled,
+        "oidc_button_text": s.oidc_button_text,
+        "asr_enabled": s.asr_enabled,
+        "ocr_enabled": s.ocr_enabled,
+    }

@@ -49,6 +49,57 @@ class Settings(BaseSettings):
     ai_timeout: float = 120.0
     ai_max_input_chars: int = 12000
 
+    # 对外访问地址（用于单点登录回调、Webhook 中的页面链接），例如 https://wiki.corp.local
+    public_url: str = ""
+
+    # ---------------- 第三阶段 ----------------
+    # 后台任务（worker 容器）
+    worker_concurrency: int = 2
+    # 附件解析：文字提取 / OCR / 语音转文字
+    ocr_enabled: bool = True
+    ocr_languages: str = "chi_sim+eng"
+    ocr_max_pages: int = 30  # 扫描版 PDF 最多识别的页数
+    extract_max_chars: int = 500_000
+    # 语音转文字：OpenAI 兼容的 /audio/transcriptions 接口（如内网部署的 Whisper / FunASR / Xinference）
+    asr_enabled: bool = False
+    asr_base_url: str = ""  # 为空时使用 AI_BASE_URL
+    asr_api_key: str = ""
+    asr_model: str = "whisper-1"
+    asr_language: str = "zh"
+    asr_timeout: float = 1800.0
+
+    # LDAP / Active Directory 登录
+    ldap_enabled: bool = False
+    ldap_url: str = "ldap://ldap:389"
+    ldap_start_tls: bool = False
+    ldap_bind_dn: str = ""
+    ldap_bind_password: str = ""
+    ldap_base_dn: str = ""
+    # {login} 会被替换为用户输入的账号（已转义）
+    ldap_user_filter: str = "(|(mail={login})(uid={login})(sAMAccountName={login}))"
+    ldap_email_attr: str = "mail"
+    ldap_name_attr: str = "displayName"
+    # 按 LDAP 组（memberOf 的 CN）同步位面中的团队
+    ldap_sync_groups: bool = False
+    ldap_group_attr: str = "memberOf"
+
+    # OIDC 单点登录（Keycloak、Authing、企业微信/钉钉网关等标准 OIDC 服务）
+    oidc_enabled: bool = False
+    oidc_issuer: str = ""
+    oidc_client_id: str = ""
+    oidc_client_secret: str = ""
+    oidc_scopes: str = "openid profile email"
+    oidc_button_text: str = "企业统一登录"
+    # 只允许这些邮箱域名登录，逗号分隔；为空表示不限制
+    oidc_allowed_domains: str = ""
+    # 为 true 时，SSO 首次登录的用户自动创建账号；否则需要管理员先创建同邮箱的账号
+    sso_auto_create: bool = True
+
+    # 审计日志保留天数
+    audit_retention_days: int = 365
+    # 允许 Webhook 推送到的地址前缀，逗号分隔；为空表示不限制
+    webhook_allowed_prefixes: str = ""
+
 
 @lru_cache
 def get_settings() -> Settings:

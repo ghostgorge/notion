@@ -27,6 +27,35 @@ x-server-env: &server-env
   AI_BASE_URL: ${AI_BASE_URL:-}
   AI_API_KEY: ${AI_API_KEY:-}
   AI_MODEL: ${AI_MODEL:-}
+  PUBLIC_URL: ${PUBLIC_URL:-}
+  WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-2}
+  OCR_ENABLED: ${OCR_ENABLED:-true}
+  OCR_LANGUAGES: ${OCR_LANGUAGES:-chi_sim+eng}
+  ASR_ENABLED: ${ASR_ENABLED:-false}
+  ASR_BASE_URL: ${ASR_BASE_URL:-}
+  ASR_API_KEY: ${ASR_API_KEY:-}
+  ASR_MODEL: ${ASR_MODEL:-whisper-1}
+  ASR_LANGUAGE: ${ASR_LANGUAGE:-zh}
+  LDAP_ENABLED: ${LDAP_ENABLED:-false}
+  LDAP_URL: ${LDAP_URL:-}
+  LDAP_START_TLS: ${LDAP_START_TLS:-false}
+  LDAP_BIND_DN: ${LDAP_BIND_DN:-}
+  LDAP_BIND_PASSWORD: ${LDAP_BIND_PASSWORD:-}
+  LDAP_BASE_DN: ${LDAP_BASE_DN:-}
+  LDAP_USER_FILTER: ${LDAP_USER_FILTER:-}
+  LDAP_EMAIL_ATTR: ${LDAP_EMAIL_ATTR:-mail}
+  LDAP_NAME_ATTR: ${LDAP_NAME_ATTR:-displayName}
+  LDAP_SYNC_GROUPS: ${LDAP_SYNC_GROUPS:-false}
+  OIDC_ENABLED: ${OIDC_ENABLED:-false}
+  OIDC_ISSUER: ${OIDC_ISSUER:-}
+  OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-}
+  OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-}
+  OIDC_SCOPES: ${OIDC_SCOPES:-openid profile email}
+  OIDC_BUTTON_TEXT: ${OIDC_BUTTON_TEXT:-企业统一登录}
+  OIDC_ALLOWED_DOMAINS: ${OIDC_ALLOWED_DOMAINS:-}
+  SSO_AUTO_CREATE: ${SSO_AUTO_CREATE:-true}
+  WEBHOOK_ALLOWED_PREFIXES: ${WEBHOOK_ALLOWED_PREFIXES:-}
+  AUDIT_RETENTION_DAYS: ${AUDIT_RETENTION_DAYS:-365}
   TZ: ${TZ:-Asia/Shanghai}
 
 services:
@@ -92,6 +121,25 @@ services:
       interval: 10s
       timeout: 5s
       retries: 12
+
+  worker:
+    image: weimian/worker:${WEIMIAN_VERSION:-latest}
+    build:
+      context: ./server
+      dockerfile: Dockerfile.worker
+      args:
+        PIP_INDEX_URL: ${PIP_INDEX_URL:-https://pypi.org/simple}
+        APT_MIRROR: ${APT_MIRROR:-}
+    command: ["worker"]
+    restart: unless-stopped
+    environment:
+      <<: *server-env
+    volumes:
+      - files:/data/files
+    depends_on:
+      api:
+        condition: service_healthy   # 等 api 完成数据库迁移
+    stop_grace_period: 60s
 
   web:
     image: weimian/web:${WEIMIAN_VERSION:-latest}

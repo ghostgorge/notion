@@ -3,14 +3,15 @@ import { api, type Group, type User } from '../lib/api'
 import { useAuth } from '../lib/auth'
 import { colorFor, initials, relativeTime } from '../lib/util'
 import Modal from './Modal'
+import { AuditTab, TokensTab, WebhooksTab } from './AdminTabs'
 
-type Tab = 'account' | 'members' | 'groups'
+type Tab = 'account' | 'members' | 'groups' | 'tokens' | 'webhooks' | 'audit'
 
 export default function SettingsDialog({ onClose }: { onClose: () => void }) {
   const { user } = useAuth()
   const [tab, setTab] = useState<Tab>('account')
   return (
-    <Modal title="设置" onClose={onClose} width={720}>
+    <Modal title="设置" onClose={onClose} width={860}>
       <div className="tabs">
         <button className={tab === 'account' ? 'active' : ''} onClick={() => setTab('account')}>
           我的账号
@@ -21,8 +22,26 @@ export default function SettingsDialog({ onClose }: { onClose: () => void }) {
         <button className={tab === 'groups' ? 'active' : ''} onClick={() => setTab('groups')}>
           团队
         </button>
+        <button className={tab === 'tokens' ? 'active' : ''} onClick={() => setTab('tokens')}>
+          API 令牌
+        </button>
+        {user?.role === 'admin' && (
+          <>
+            <button className={tab === 'webhooks' ? 'active' : ''} onClick={() => setTab('webhooks')}>
+              Webhook
+            </button>
+            <button className={tab === 'audit' ? 'active' : ''} onClick={() => setTab('audit')}>
+              审计日志
+            </button>
+          </>
+        )}
       </div>
-      {tab === 'account' ? <AccountTab /> : tab === 'members' ? <MembersTab /> : <GroupsTab />}
+      {tab === 'account' && <AccountTab />}
+      {tab === 'members' && <MembersTab />}
+      {tab === 'groups' && <GroupsTab />}
+      {tab === 'tokens' && <TokensTab />}
+      {tab === 'webhooks' && <WebhooksTab />}
+      {tab === 'audit' && <AuditTab />}
     </Modal>
   )
 }
@@ -64,6 +83,11 @@ function AccountTab() {
         显示名称
         <input value={name} onChange={(e) => setName(e.target.value)} required maxLength={100} />
       </label>
+      {user!.auth_source && user!.auth_source !== 'local' ? (
+        <p className="muted small">
+          你使用{user!.auth_source === 'ldap' ? '企业域账号（LDAP）' : '统一身份认证（单点登录）'}登录，密码请在企业身份系统中修改。
+        </p>
+      ) : (
       <fieldset>
         <legend>修改密码（不修改请留空）</legend>
         <label>
@@ -75,6 +99,7 @@ function AccountTab() {
           <input type="password" value={newPw} onChange={(e) => setNewPw(e.target.value)} minLength={8} />
         </label>
       </fieldset>
+      )}
       <div className="form-actions">
         {msg && <span className="muted">{msg}</span>}
         <button className="btn primary">保存</button>

@@ -8,13 +8,13 @@ import uuid
 from datetime import datetime
 from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import Response
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.concurrency import run_in_threadpool
 
-from .. import pagesvc
+from .. import audit, pagesvc
 from ..config import get_settings
 from ..content import (
     data_uri,
@@ -298,12 +298,16 @@ async def _load_images(session: AsyncSession, nodes: list[dict]) -> dict[str, tu
 @router.get("/pages/{page_id}/export")
 async def export_page(
     page_id: uuid.UUID,
+    request: Request,
     format: str = Query("md", pattern="^(md|html|docx)$"),
     user: User = Depends(current_user),
     session: AsyncSession = Depends(get_session),
 ):
     page = await pagesvc.live_page(session, page_id)
     await require(session, user, page_id, "view")
+    audit.record(session, "page.export", user=user, request=request, target_type="page", target_id=page_id,
+                 target_title=page.title, detail={"format": format})
+    await session.commit()
     state = await pagesvc.latest_state(session, page_id)
     nodes = doc_to_json(doc_from_state(state))
     title = page.title or "未命名"

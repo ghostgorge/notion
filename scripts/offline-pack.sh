@@ -6,7 +6,7 @@ cd "$(dirname "$0")/.."
 
 VERSION="${WEIMIAN_VERSION:-$(date +%Y%m%d)}"
 OUT="offline/weimian-${VERSION}"
-IMAGES=(postgres:16-alpine "weimian/server:${VERSION}" "weimian/web:${VERSION}")
+IMAGES=(postgres:16-alpine "weimian/server:${VERSION}" "weimian/worker:${VERSION}" "weimian/web:${VERSION}")
 
 echo "==> 构建镜像（版本 ${VERSION}）"
 WEIMIAN_VERSION="$VERSION" docker compose build
