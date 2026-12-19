@@ -42,7 +42,7 @@ from pycrdt import (
 from sqlalchemy import update
 from sqlalchemy.dialects.postgresql import insert
 
-from . import events, semantic
+from . import events, links, semantic
 from .collab_client import internal_token
 from .config import get_settings
 from .content import write_json
@@ -93,6 +93,7 @@ async def save_state(page_id: uuid.UUID, doc: Doc) -> None:
         )
         await session.execute(stmt)
         await session.execute(update(Page).where(Page.id == page_id).values(updated_at=now))
+        await links.sync_doc(session, page_id, doc)  # 双向链接与标签
         await session.commit()
 
 

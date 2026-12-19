@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { api, type CreatePageBody, type Page, type User } from './api'
+import { refStore } from './refs'
 
 export interface TreeNode extends Page {
   children: TreeNode[]
@@ -74,6 +75,8 @@ export function PagesProvider({ children }: { children: ReactNode }) {
     setPages((list) => [...list, page])
     return page
   }, [])
+
+  useEffect(() => refStore.seed(pages), [pages])
 
   const value = useMemo(() => {
     const byId = new Map(pages.map((p) => [p.id, p]))

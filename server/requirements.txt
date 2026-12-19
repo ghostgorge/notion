@@ -12,6 +12,7 @@ minio==7.2.20
 pycrdt==0.14.13
 # 第二阶段：导入导出
 markdown==3.11.4
+PyYAML==6.0.5
 mammoth==1.13.1
 python-docx==1.2.0
 openpyxl==3.1.5

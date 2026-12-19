@@ -202,7 +202,45 @@ export interface SearchHit {
   updated_at: string
   file_id?: string | null
   file_name?: string | null
-  match?: 'keyword' | 'semantic' | 'both'
+  match?: 'keyword' | 'semantic' | 'both' | 'tag'
+}
+
+export interface PageRef {
+  id: string
+  title: string
+  icon: string | null
+  kind: 'doc' | 'database' | 'row'
+  snippet: string
+  updated_at: string
+}
+
+export interface GraphNode {
+  id: string
+  title: string
+  icon: string | null
+  kind: 'doc' | 'database' | 'row' | 'tag'
+  degree: number
+  tags?: string[]
+}
+
+export interface GraphData {
+  nodes: GraphNode[]
+  edges: { source: string; target: string; kind: 'link' | 'tag' }[]
+  truncated?: boolean
+}
+
+export interface TagCount {
+  name: string
+  count: number
+}
+
+/** 编辑器 JSON 节点（与后端 content.py 的结构一致） */
+export interface DocNode {
+  type: string
+  attrs?: Record<string, unknown>
+  content?: DocNode[]
+  text?: string
+  marks?: { type: string; attrs?: Record<string, unknown> }[]
 }
 
 export interface UploadedFile {
@@ -484,6 +522,34 @@ export const api = {
     return request<{ total: number; items: AuditEntry[] }>('GET', `/api/audit-logs?${q}`)
   },
   auditActions: () => request<string[]>('GET', '/api/audit-logs/actions'),
+
+  backlinks: (pageId: string) => request<{ links: PageRef[]; mentions: PageRef[] }>('GET', `/api/pages/${pageId}/backlinks`),
+  graph: (opts: { pageId?: string; depth?: number; tags?: boolean; orphans?: boolean } = {}) => {
+    const q = new URLSearchParams()
+    if (opts.pageId) q.set('page_id', opts.pageId)
+    if (opts.depth) q.set('depth', String(opts.depth))
+    if (opts.tags) q.set('tags', 'true')
+    if (opts.orphans === false) q.set('orphans', 'false')
+    return request<GraphData>('GET', `/api/graph?${q}`)
+  },
+  tags: () => request<TagCount[]>('GET', '/api/tags'),
+  tagPages: (name: string) => request<PageRef[]>('GET', `/api/tags/${name.split('/').map(encodeURIComponent).join('/')}`),
+  suggestLinks: (q: string) => request<PageRef[]>('GET', `/api/links/suggest?q=${encodeURIComponent(q)}`),
+  resolveLinks: (ids: string[]) =>
+    request<Record<string, { title: string; icon: string | null; kind: string }>>('POST', '/api/links/resolve', { ids }),
+  convertMarkdown: (markdown: string) => request<{ nodes: DocNode[] }>('POST', '/api/markdown/convert', { markdown }),
+  dailyNote: (date?: string) => request<Page>('POST', '/api/daily', date ? { date } : {}),
+  pageContent: (pageId: string, format: 'markdown' | 'html' | 'text' = 'markdown') =>
+    request<{ content: string }>('GET', `/api/pages/${pageId}/content?format=${format}`),
+  replaceContent: (pageId: string, content: string) =>
+    request<{ content: string }>('POST', `/api/pages/${pageId}/content`, { content, format: 'markdown', mode: 'replace' }),
+  importVault: (file: File, parentId?: string | null, isPrivate = false) => {
+    const form = new FormData()
+    form.append('file', file)
+    if (parentId) form.append('parent_id', parentId)
+    form.append('private', String(isPrivate))
+    return request<Page>('POST', '/api/import/vault', form)
+  },
 
   summarize: (pageId: string) => request<{ content: string }>('POST', `/api/ai/pages/${pageId}/summarize`),
 }

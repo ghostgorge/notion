@@ -5,6 +5,8 @@ import LoginPage from './components/LoginPage'
 import Layout from './components/Layout'
 import Home from './components/Home'
 import PageView from './components/PageView'
+import GraphPage from './components/GraphView'
+import TagsView from './components/TagsView'
 
 function Gate() {
   const { user, loading } = useAuth()
@@ -16,6 +18,8 @@ function Gate() {
         <Route element={<Layout />}>
           <Route index element={<Home />} />
           <Route path="p/:pageId" element={<PageView />} />
+          <Route path="graph" element={<GraphPage />} />
+          <Route path="tags/*" element={<TagsView />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Route>
       </Routes>

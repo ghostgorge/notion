@@ -372,3 +372,28 @@ class Chunk(Base):
     source_hash: Mapped[str] = mapped_column(String(64))
     embedding = mapped_column(Vector(get_settings().embedding_dim), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class PageLink(Base):
+    """页面之间的双向链接：source 的正文中用「[[ ]]」引用了 target（第五阶段：知识网络）。"""
+
+    __tablename__ = "page_links"
+
+    source_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("pages.id", ondelete="CASCADE"), primary_key=True
+    )
+    target_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("pages.id", ondelete="CASCADE"), primary_key=True, index=True
+    )
+    count: Mapped[int] = mapped_column(default=1)
+
+
+class PageTag(Base):
+    """页面正文中的「#标签」。"""
+
+    __tablename__ = "page_tags"
+
+    page_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("pages.id", ondelete="CASCADE"), primary_key=True
+    )
+    tag: Mapped[str] = mapped_column(String(100), primary_key=True, index=True)

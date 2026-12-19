@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from .. import audit, events, pagesvc, semantic
+from .. import audit, events, links, pagesvc, semantic
 from .. import collab_client
 from ..content import doc_to_json, html_to_json, json_to_html, json_to_markdown, markdown_to_json, text_to_json
 from ..ydoc_utils import doc_from_state
@@ -65,6 +65,8 @@ async def create_page(body: PageCreate, user: User = Depends(current_user), sess
         page = await pagesvc.new_database(session, user, **common)
     else:
         nodes = body.content if body.content is not None else (markdown_to_json(body.markdown) if body.markdown else None)
+        if nodes:
+            await links.resolve_wikilinks(session, await _resolver(session, user), nodes)
         page = await pagesvc.new_page(session, user, nodes=nodes, **common)
     await session.flush()
     await session.refresh(page)
@@ -357,6 +359,11 @@ async def search(
 ):
     """全文搜索。开启向量模型（EMBEDDING_ENABLED）后同时做语义检索，两路结果融合排序。"""
     r = await _resolver(session, user)
+    tag = q.strip()
+    if tag.startswith("#") and len(tag) > 1 and " " not in tag:
+        # 「#标签」：列出带该标签（含子标签）的页面
+        return [SearchHit(id=p.id, title=p.title, icon=p.icon, snippet=snip, updated_at=p.updated_at, match="tag")
+                for p, snip in await links.pages_with_tag(session, r, tag, limit=40)]
     hits = await _keyword_search(session, r, q)
     if mode == "keyword" or not semantic.enabled() or len(q.strip()) < 2:
         return hits
@@ -492,6 +499,7 @@ async def write_content(
         nodes = text_to_json(body.content or "")
     else:
         nodes = markdown_to_json(body.content or "")
+    await links.resolve_wikilinks(session, await _resolver(session, user), nodes)
     await collab_client.write_content(session, page_id, nodes, replace=body.mode == "replace")
     page = await session.get(Page, page_id)
     page.updated_at = datetime.now(UTC)

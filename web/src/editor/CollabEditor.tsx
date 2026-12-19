@@ -9,7 +9,7 @@ import { TaskItem, TaskList } from '@tiptap/extension-list'
 import { TableKit } from '@tiptap/extension-table'
 import Image from '@tiptap/extension-image'
 import Highlight from '@tiptap/extension-highlight'
-import { Placeholder } from '@tiptap/extensions'
+import { Focus, Placeholder } from '@tiptap/extensions'
 import DragHandle from '@tiptap/extension-drag-handle-react'
 import * as Y from 'yjs'
 import { WebsocketProvider } from 'y-websocket'
@@ -17,6 +17,10 @@ import { api, collabUrl, tokenStore, type User } from '../lib/api'
 import { colorFor, formatSize } from '../lib/util'
 import { createSlashCommand } from './slash'
 import SlashMenu from './SlashMenu'
+import PickerMenu from './PickerMenu'
+import MathEditor from './MathEditor'
+import { CodeBlockPlus, MathBlock, MathInline, PageLink, Tag, Typewriter } from './knowledge'
+import { looksLikeMarkdown } from '../lib/markdown'
 import { Grip } from '../components/Icons'
 
 export type SyncStatus = 'connecting' | 'connected' | 'disconnected'
@@ -36,6 +40,10 @@ interface Props {
   maxUploadMb: number
   onStatus: (s: SyncStatus) => void
   onPeers: (p: Peer[]) => void
+  /** 编辑器就绪 / 卸载时回调（大纲、字数统计使用） */
+  onEditor?: (e: Editor | null) => void
+  /** 点击尚未创建的 [[页面]] 时新建页面，返回新页面 id */
+  onCreateLinkedPage?: (title: string) => Promise<string | null>
 }
 
 /** 负责建立 Yjs 文档与 WebSocket 连接；连接就绪后再挂载编辑器。 */
@@ -80,7 +88,11 @@ function EditorInner({
   maxUploadMb,
   doc,
   provider,
+  onEditor,
+  onCreateLinkedPage,
 }: Props & { doc: Y.Doc; provider: WebsocketProvider }) {
+  const createRef = useRef(onCreateLinkedPage)
+  createRef.current = onCreateLinkedPage
   const fileInput = useRef<HTMLInputElement>(null)
   const pending = useRef<{ editor: Editor; kind: 'image' | 'file' } | null>(null)
   const editorRef = useRef<Editor | null>(null)
@@ -115,7 +127,14 @@ function EditorInner({
 
   const extensions = useMemo(
     () => [
-      StarterKit.configure({ undoRedo: false, link: { openOnClick: false, autolink: true } }),
+      StarterKit.configure({ undoRedo: false, codeBlock: false, link: { openOnClick: false, autolink: true } }),
+      CodeBlockPlus,
+      PageLink.configure({ createPage: (title) => createRef.current?.(title) ?? Promise.resolve(null) }),
+      Tag,
+      MathInline,
+      MathBlock,
+      Typewriter,
+      Focus.configure({ className: 'has-focus', mode: 'shallowest' }),
       Placeholder.configure({
         placeholder: ({ node }) => (node.type.name === 'heading' ? '标题' : '输入「/」插入内容，或直接开始写作…'),
       }),
@@ -144,10 +163,30 @@ function EditorInner({
       editable: !readOnly,
       editorProps: {
         attributes: { class: 'prose', spellcheck: 'false' },
-        handlePaste: (_view, event) => {
+        handlePaste: (view, event) => {
+          const editor = editorRef.current
+          if (!editor) return false
           const files = Array.from(event.clipboardData?.files ?? [])
-          if (!files.length || !editorRef.current) return false
-          uploadFiles(editorRef.current, files)
+          if (files.length) {
+            uploadFiles(editor, files)
+            return true
+          }
+          // 智能粘贴：剪贴板里是 Markdown 纯文本时，按 Markdown 解析（与导入使用同一套规则，含 [[链接]]、#标签、公式）
+          const text = event.clipboardData?.getData('text/plain') ?? ''
+          const html = event.clipboardData?.getData('text/html') ?? ''
+          const richHtml = /<(p|h[1-6]|li|table|pre|blockquote|img)[\s>]/i.test(html)
+          // Ctrl + Shift + V 表示「粘贴为纯文本」，不做转换
+          const plain = (view as unknown as { input?: { shiftKey?: boolean } }).input?.shiftKey
+          if (plain || richHtml || view.state.selection.$from.parent.type.spec.code || !looksLikeMarkdown(text)) return false
+          const { from, to } = view.state.selection
+          api
+            .convertMarkdown(text)
+            .then(({ nodes }) => {
+              if (!nodes.length) return
+              const single = nodes.length === 1 && nodes[0].type === 'paragraph'
+              editor.chain().focus().insertContentAt({ from, to }, single ? (nodes[0].content ?? []) : nodes).run()
+            })
+            .catch(() => editor.chain().focus().insertContentAt({ from, to }, text).run())
           return true
         },
         handleDrop: (view, event, _slice, moved) => {
@@ -171,6 +210,11 @@ function EditorInner({
     [extensions],
   )
   editorRef.current = editor
+
+  useEffect(() => {
+    onEditor?.(editor)
+    return () => onEditor?.(null)
+  }, [editor, onEditor])
 
   return (
     <div className="editor-wrap">
@@ -209,6 +253,8 @@ function EditorInner({
       )}
       <EditorContent editor={editor} />
       <SlashMenu />
+      <PickerMenu />
+      <MathEditor />
       {editor && aiEnabled && !readOnly && <AIWriter editor={editor} pageTitle={pageTitle} />}
       {uploading > 0 && <div className="upload-toast">正在上传 {uploading} 个文件…</div>}
       <input

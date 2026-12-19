@@ -5,7 +5,7 @@ import { usePages } from '../lib/pages'
 import Modal from './Modal'
 import type { NewTarget } from './Layout'
 
-const ACCEPT = '.md,.markdown,.html,.htm,.docx,.txt,.csv,.xlsx'
+const ACCEPT = '.md,.markdown,.html,.htm,.docx,.txt,.csv,.xlsx,.zip'
 
 export default function ImportDialog({ target, onClose }: { target: NewTarget; onClose: () => void }) {
   const input = useRef<HTMLInputElement>(null)
@@ -22,7 +22,8 @@ export default function ImportDialog({ target, onClose }: { target: NewTarget; o
     let last = ''
     for (const f of files) {
       try {
-        const p = await api.importFile(f, target.parentId, target.private)
+        const isZip = /\.zip$/i.test(f.name)
+        const p = isZip ? await api.importVault(f, target.parentId, target.private) : await api.importFile(f, target.parentId, target.private)
         last = p.id
       } catch (err) {
         setError(`「${f.name}」导入失败：${err instanceof Error ? err.message : ''}`)
@@ -59,6 +60,8 @@ export default function ImportDialog({ target, onClose }: { target: NewTarget; o
           文档：Markdown（.md）、Word（.docx）、网页（.html）、纯文本（.txt）
           <br />
           表格：CSV、Excel（.xlsx）将导入为数据库，自动识别数字、日期、选项等字段类型
+          <br />
+          Markdown 库：整个笔记文件夹打包成 .zip（兼容 Obsidian 等工具），保留目录层级、[[双向链接]]、#标签与图片附件
         </div>
       </div>
       {error && <div className="form-error">{error}</div>}
