@@ -1,0 +1,238 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { Link, useNavigate, useParams } from 'react-router-dom'
+import { api, type PageDetail } from '../lib/api'
+import { useAuth } from '../lib/auth'
+import { usePages } from '../lib/pages'
+import { initials, pageTitle, relativeTime } from '../lib/util'
+import CollabEditor, { type Peer, type SyncStatus } from '../editor/CollabEditor'
+
+const ICONS = ['📄', '📝', '📌', '📅', '📊', '📈', '📁', '📚', '💡', '🎯', '🚀', '✅', '⭐', '🔥', '🧩', '🛠', '🏷', '💬', '📣', '🔒', '🧪', '🗂', '🌐', '🏢']
+
+const STATUS_TEXT: Record<SyncStatus, string> = { connecting: '连接中', connected: '已同步', disconnected: '离线（重连中）' }
+
+export default function PageView() {
+  const { pageId } = useParams<{ pageId: string }>()
+  const { user, config } = useAuth()
+  const { byId, patchLocal, refresh, refreshFavorites } = usePages()
+  const navigate = useNavigate()
+  const [detail, setDetail] = useState<PageDetail | null>(null)
+  const [error, setError] = useState('')
+  const [title, setTitle] = useState('')
+  const [status, setStatus] = useState<SyncStatus>('connecting')
+  const [peers, setPeers] = useState<Peer[]>([])
+  const [iconPicker, setIconPicker] = useState(false)
+  const [menu, setMenu] = useState(false)
+  const [summary, setSummary] = useState<{ loading: boolean; text: string } | null>(null)
+  const saveTimer = useRef<number | undefined>(undefined)
+  const titleRef = useRef<HTMLTextAreaElement>(null)
+
+  useEffect(() => {
+    if (!pageId) return
+    setDetail(null)
+    setError('')
+    setSummary(null)
+    setPeers([])
+    api
+      .page(pageId)
+      .then((d) => {
+        setDetail(d)
+        setTitle(d.title)
+        if (!d.title) setTimeout(() => titleRef.current?.focus(), 50)
+      })
+      .catch((err) => setError(err instanceof Error ? err.message : '加载失败'))
+  }, [pageId])
+
+  // 自适应标题高度
+  useEffect(() => {
+    const el = titleRef.current
+    if (el) {
+      el.style.height = 'auto'
+      el.style.height = `${el.scrollHeight}px`
+    }
+  }, [title, detail])
+
+  // 标题被其他人修改后（切回窗口时刷新了页面树），同步到输入框
+  const treeTitle = pageId ? byId.get(pageId)?.title : undefined
+  useEffect(() => {
+    if (treeTitle !== undefined && document.activeElement !== titleRef.current) setTitle(treeTitle)
+  }, [treeTitle])
+
+  const onStatus = useCallback((s: SyncStatus) => setStatus(s), [])
+  const onPeers = useCallback((p: Peer[]) => setPeers(p), [])
+
+  if (error) {
+    return (
+      <div className="page-missing">
+        <h2>{error}</h2>
+        <button className="btn" onClick={() => navigate('/')}>
+          返回首页
+        </button>
+      </div>
+    )
+  }
+  if (!detail || !pageId) return <div className="splash">加载中…</div>
+
+  const changeTitle = (value: string) => {
+    setTitle(value)
+    patchLocal(pageId, { title: value })
+    window.clearTimeout(saveTimer.current)
+    saveTimer.current = window.setTimeout(() => api.updatePage(pageId, { title: value }), 400)
+  }
+
+  const setIcon = async (icon: string | null) => {
+    setIconPicker(false)
+    setDetail({ ...detail, icon })
+    patchLocal(pageId, { icon })
+    await api.updatePage(pageId, { icon })
+  }
+
+  const toggleFavorite = async () => {
+    const next = !detail.is_favorite
+    setDetail({ ...detail, is_favorite: next })
+    await api.favorite(pageId, next)
+    refreshFavorites()
+  }
+
+  const trash = async () => {
+    setMenu(false)
+    if (!confirm(`将「${pageTitle(title)}」及其子页面移入回收站？`)) return
+    await api.trashPage(pageId)
+    await Promise.all([refresh(), refreshFavorites()])
+    navigate(detail.parent_id ? `/p/${detail.parent_id}` : '/')
+  }
+
+  const summarize = async () => {
+    setMenu(false)
+    setSummary({ loading: true, text: '' })
+    try {
+      const res = await api.summarize(pageId)
+      setSummary({ loading: false, text: res.content })
+    } catch (err) {
+      setSummary({ loading: false, text: err instanceof Error ? err.message : '生成失败' })
+    }
+  }
+
+  return (
+    <div className="page">
+      <header className="page-bar">
+        <nav className="breadcrumbs">
+          {detail.breadcrumbs.map((c) => (
+            <span key={c.id}>
+              <Link to={`/p/${c.id}`}>
+                {c.icon && <span>{c.icon} </span>}
+                {pageTitle(byId.get(c.id)?.title ?? c.title)}
+              </Link>
+              <span className="sep">/</span>
+            </span>
+          ))}
+          <span className="current">{pageTitle(title)}</span>
+        </nav>
+        <div className="page-bar-right">
+          <span className={`sync sync-${status}`} title={STATUS_TEXT[status]}>
+            <i />
+            {STATUS_TEXT[status]}
+          </span>
+          <div className="peers">
+            {peers.slice(0, 5).map((p) => (
+              <span key={p.clientId} className="avatar small" style={{ background: p.color }} title={`${p.name} 正在编辑`}>
+                {initials(p.name)}
+              </span>
+            ))}
+            {peers.length > 5 && <span className="avatar small more">+{peers.length - 5}</span>}
+          </div>
+          <span className="muted small">编辑于 {relativeTime(byId.get(pageId)?.updated_at ?? detail.updated_at)}</span>
+          <button className={`icon-btn ${detail.is_favorite ? 'starred' : ''}`} title={detail.is_favorite ? '取消收藏' : '收藏'} onClick={toggleFavorite}>
+            {detail.is_favorite ? '★' : '☆'}
+          </button>
+          <div className="menu-anchor">
+            <button className="icon-btn" title="更多" onClick={() => setMenu((v) => !v)}>
+              ⋯
+            </button>
+            {menu && (
+              <div className="popover page-menu" onMouseLeave={() => setMenu(false)}>
+                {config?.ai_enabled && <button onClick={summarize}>✨ AI 生成摘要</button>}
+                <button
+                  onClick={() => {
+                    navigator.clipboard?.writeText(location.href)
+                    setMenu(false)
+                  }}
+                >
+                  复制页面链接
+                </button>
+                <button className="danger" onClick={trash}>
+                  移入回收站
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      </header>
+
+      <div className="page-body">
+        <div className="page-head">
+          <div className="menu-anchor">
+            {detail.icon ? (
+              <button className="page-icon" onClick={() => setIconPicker((v) => !v)}>
+                {detail.icon}
+              </button>
+            ) : (
+              <button className="add-icon muted" onClick={() => setIconPicker((v) => !v)}>
+                ☺ 添加图标
+              </button>
+            )}
+            {iconPicker && (
+              <div className="popover icon-picker" onMouseLeave={() => setIconPicker(false)}>
+                {ICONS.map((i) => (
+                  <button key={i} onClick={() => setIcon(i)}>
+                    {i}
+                  </button>
+                ))}
+                {detail.icon && (
+                  <button className="remove-icon" onClick={() => setIcon(null)}>
+                    移除
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+          <textarea
+            ref={titleRef}
+            className="page-title"
+            placeholder="无标题"
+            rows={1}
+            value={title}
+            maxLength={500}
+            onChange={(e) => changeTitle(e.target.value.replace(/\n/g, ''))}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault()
+                ;(document.querySelector('.prose') as HTMLElement | null)?.focus()
+              }
+            }}
+          />
+        </div>
+
+        {summary && (
+          <div className="ai-summary">
+            <div className="ai-summary-head">
+              <span>✨ AI 摘要</span>
+              <button className="icon-btn tiny" onClick={() => setSummary(null)}>
+                ✕
+              </button>
+            </div>
+            {summary.loading ? <div className="muted">正在生成…</div> : <div className="ai-summary-text">{summary.text}</div>}
+          </div>
+        )}
+
+        <CollabEditor
+          key={pageId}
+          pageId={pageId}
+          user={user!}
+          maxUploadMb={config?.max_upload_mb ?? 200}
+          onStatus={onStatus}
+          onPeers={onPeers}
+        />
+      </div>
+    </div>
+  )
+}

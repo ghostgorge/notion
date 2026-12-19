@@ -1,0 +1,16 @@
+.env
+node_modules/
+dist/
+__pycache__/
+*.pyc
+.pytest_cache/
+server/data/
+offline/
+backups/
+e2e/test-results/
+e2e/node_modules/
+
+# 企业根证书不入库
+*.crt
+!deploy/certs/README.md
+deploy/certs/*.key
