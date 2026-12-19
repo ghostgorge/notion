@@ -5,12 +5,12 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from .. import audit, events, pagesvc
+from .. import audit, events, pagesvc, semantic
 from .. import collab_client
 from ..content import doc_to_json, html_to_json, json_to_html, json_to_markdown, markdown_to_json, text_to_json
 from ..ydoc_utils import doc_from_state
 from ..db import get_session
-from ..models import File, Favorite, Group, Notification, Page, PageContent, PagePermission, User
+from ..models import Chunk, File, Favorite, Group, Notification, Page, PageContent, PagePermission, User
 from ..permissions import LEVELS, Resolver, at_least, default_level, require, source_page, subject_for
 from ..schemas import (
     PageCreate,
@@ -351,10 +351,68 @@ def _snippet(content: str, q: str, width: int = 60) -> str:
 @router.get("/search", response_model=list[SearchHit])
 async def search(
     q: str = Query(min_length=1, max_length=200),
+    mode: str = Query("hybrid", pattern="^(hybrid|keyword)$"),
     user: User = Depends(current_user),
     session: AsyncSession = Depends(get_session),
 ):
+    """全文搜索。开启向量模型（EMBEDDING_ENABLED）后同时做语义检索，两路结果融合排序。"""
     r = await _resolver(session, user)
+    hits = await _keyword_search(session, r, q)
+    if mode == "keyword" or not semantic.enabled() or len(q.strip()) < 2:
+        return hits
+    return await _hybrid(session, r, q, hits)
+
+
+async def _hybrid(session: AsyncSession, r: Resolver, q: str, keyword_hits: list[SearchHit]) -> list[SearchHit]:
+    try:
+        [vec] = await semantic.embed([q])
+    except semantic.EmbeddingError:
+        return keyword_hits
+    dist = Chunk.embedding.cosine_distance(vec)
+    rows = (await session.execute(
+        select(Chunk.page_id, Chunk.file_id, Chunk.text, dist.label("d"))
+        .join(Page, Page.id == Chunk.page_id)
+        .where(Page.deleted_at.is_(None), Chunk.embedding.is_not(None))
+        .order_by(dist)
+        .limit(200)
+    )).all()
+    best: dict[tuple, tuple] = {}
+    for page_id, file_id, body, d in rows:
+        if not at_least(r.level(page_id), "view"):
+            continue
+        key = (page_id, file_id)
+        if key not in best:
+            best[key] = (float(d), body)
+    # 只保留相关度足够的语义结果
+    ranked = [(k, v) for k, v in sorted(best.items(), key=lambda kv: kv[1][0]) if v[0] <= 0.75][:30]
+    score: dict[tuple, float] = {}
+    out: dict[tuple, SearchHit] = {}
+    for i, h in enumerate(keyword_hits, 1):
+        key = (h.id, h.file_id)
+        score[key] = score.get(key, 0) + 1 / (semantic.RRF_K + i)
+        out[key] = h
+        h.match = "keyword"
+    if ranked:
+        pages = {p.id: p for p in (await session.execute(select(Page).where(Page.id.in_({k[0] for k, _ in ranked})))).scalars()}
+        files = {}
+        fids = {k[1] for k, _ in ranked if k[1]}
+        if fids:
+            files = {f.id: f for f in (await session.execute(select(File).where(File.id.in_(fids)))).scalars()}
+        for i, (key, (d, body)) in enumerate(ranked, 1):
+            score[key] = score.get(key, 0) + 1 / (semantic.RRF_K + i)
+            if key in out:
+                out[key].match = "both"
+                continue
+            p = pages.get(key[0])
+            if p is None:
+                continue
+            f = files.get(key[1]) if key[1] else None
+            out[key] = SearchHit(id=p.id, title=p.title, icon=p.icon, snippet=body[:160].replace("\n", " "), updated_at=p.updated_at,
+                                 file_id=f.id if f else None, file_name=f.name if f else None, match="semantic")
+    return [out[k] for k in sorted(out, key=lambda k: -score[k])][:40]
+
+
+async def _keyword_search(session: AsyncSession, r: Resolver, q: str) -> list[SearchHit]:
     pattern = "%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
     rows = await session.execute(
         select(Page, PageContent.text)
@@ -440,5 +498,6 @@ async def write_content(
     page.updated_by = user.id
     if page.kind != "row":
         await events.emit(session, "page.updated", page_id=page.id, data={**events.page_payload(page), "changed": ["content"]}, actor=user)
+    await semantic.schedule_page(session, page_id, delay=0)
     await session.commit()
     return await get_content(page_id, "markdown", user, session)

@@ -11,6 +11,7 @@ import ShareDialog from './ShareDialog'
 import CommentsPanel from './CommentsPanel'
 import HistoryDialog from './HistoryDialog'
 import AttachmentsDialog from './AttachmentsDialog'
+import { useUI } from './Layout'
 
 const ICONS = ['📄', '📝', '📌', '📅', '📊', '📈', '📁', '📚', '💡', '🎯', '🚀', '✅', '⭐', '🔥', '🧩', '🛠', '🏷', '💬', '📣', '🔒', '🧪', '🗂', '🌐', '🏢']
 
@@ -21,6 +22,7 @@ export default function PageView() {
   const { user, config } = useAuth()
   const { byId, patchLocal, refresh, refreshFavorites } = usePages()
   const navigate = useNavigate()
+  const { open: openUI } = useUI()
   const [detail, setDetail] = useState<PageDetail | null>(null)
   const [error, setError] = useState('')
   const [title, setTitle] = useState('')
@@ -209,6 +211,9 @@ export default function PageView() {
             {menu && (
               <div className="popover page-menu" onMouseLeave={() => setMenu(false)}>
                 {config?.ai_enabled && !isDb && <button onClick={summarize}>✨ AI 生成摘要</button>}
+                {config?.ai_enabled && (
+                  <button onClick={() => { setMenu(false); openUI('ask', { parentId: pageId }) }}>💬 就本页及子页面提问</button>
+                )}
                 {!isDb && <button onClick={() => { setMenu(false); setPanel('history') }}>🕘 历史版本</button>}
                 {!isDb && (
                   <>
@@ -323,6 +328,8 @@ export default function PageView() {
             pageId={pageId}
             user={user!}
             readOnly={!canEdit}
+            aiEnabled={!!config?.ai_enabled}
+            pageTitle={title}
             maxUploadMb={config?.max_upload_mb ?? 200}
             onStatus={onStatus}
             onPeers={onPeers}

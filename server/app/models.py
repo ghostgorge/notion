@@ -14,7 +14,10 @@ from sqlalchemy import (
 )
 from sqlalchemy import UniqueConstraint
 from sqlalchemy.dialects.postgresql import JSONB, UUID
+from pgvector.sqlalchemy import Vector
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+from .config import get_settings
 
 
 class Base(DeclarativeBase):
@@ -84,6 +87,8 @@ class PageContent(Base):
     ydoc: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
     text: Mapped[str] = mapped_column(Text, default="")
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    # 最近一次建立检索索引的时间（第四阶段）
+    indexed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class Favorite(Base):
@@ -347,3 +352,23 @@ class AuditLog(Base):
     ip: Mapped[str] = mapped_column(String(64), default="")
     user_agent: Mapped[str] = mapped_column(String(300), default="")
     detail: Mapped[dict] = mapped_column(JSONB, default=dict)
+
+
+class Chunk(Base):
+    """检索片段：页面正文或附件文字切分后的片段及其向量（第四阶段：语义检索 / 知识问答）。"""
+
+    __tablename__ = "chunks"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_uuid)
+    page_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("pages.id", ondelete="CASCADE"), index=True
+    )
+    file_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("files.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+    ord: Mapped[int] = mapped_column(default=0)
+    text: Mapped[str] = mapped_column(Text)
+    # 整个来源（页面或附件）文字的摘要，未变化时不重新向量化
+    source_hash: Mapped[str] = mapped_column(String(64))
+    embedding = mapped_column(Vector(get_settings().embedding_dim), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

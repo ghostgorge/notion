@@ -31,8 +31,7 @@ def fake_llm(monkeypatch):
             return httpx.Response(200, text="\n\n".join(chunks), headers={"content-type": "text/event-stream"})
         return httpx.Response(200, json={"choices": [{"message": {"content": "这是摘要"}}]})
 
-    real_client = httpx.AsyncClient
-    monkeypatch.setattr(ai.httpx, "AsyncClient", lambda **kw: real_client(transport=httpx.MockTransport(handler), **kw))
+    monkeypatch.setattr(ai, "transport", httpx.MockTransport(handler))
     settings = get_settings()
     monkeypatch.setattr(settings, "ai_enabled", True)
     monkeypatch.setattr(settings, "ai_api_key", "sk-local")

@@ -13,6 +13,8 @@ os.environ["STORAGE_DRIVER"] = "local"
 os.environ["STORAGE_LOCAL_DIR"] = tempfile.mkdtemp(prefix="weimian-files-")
 os.environ["SECRET_KEY"] = "test-secret-key-test-secret-key-0123456789"
 os.environ["AI_ENABLED"] = "false"
+os.environ["EMBEDDING_ENABLED"] = "false"
+os.environ["EMBEDDING_DIM"] = "64"
 
 import httpx  # noqa: E402
 import pytest  # noqa: E402
@@ -35,8 +37,11 @@ async def _schema():
 
     collab_client.transport = httpx.ASGITransport(app=collab.app)
     async with engine.begin() as conn:
+        await conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
         await conn.run_sync(Base.metadata.drop_all)
         await conn.run_sync(Base.metadata.create_all)
+    # 重新建立连接，让每个连接都注册 vector 类型
+    await engine.dispose()
     yield
     await engine.dispose()
 

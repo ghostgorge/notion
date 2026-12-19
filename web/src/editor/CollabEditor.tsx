@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { EditorContent, useEditor, type Editor } from '@tiptap/react'
 import { BubbleMenu } from '@tiptap/react/menus'
+import AIWriter, { aiStore } from './AIWriter'
 import StarterKit from '@tiptap/starter-kit'
 import Collaboration from '@tiptap/extension-collaboration'
 import CollaborationCaret from '@tiptap/extension-collaboration-caret'
@@ -30,6 +31,8 @@ interface Props {
   pageId: string
   user: User
   readOnly?: boolean
+  aiEnabled?: boolean
+  pageTitle?: string
   maxUploadMb: number
   onStatus: (s: SyncStatus) => void
   onPeers: (p: Peer[]) => void
@@ -72,6 +75,8 @@ function EditorInner({
   pageId,
   user,
   readOnly = false,
+  aiEnabled = false,
+  pageTitle = '',
   maxUploadMb,
   doc,
   provider,
@@ -127,7 +132,7 @@ function EditorInner({
           fileInput.current.accept = kind === 'image' ? 'image/*' : ''
           fileInput.current.click()
         }
-      }),
+      }, aiEnabled ? (e) => aiStore.open(e, 'cursor') : undefined),
     ],
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [doc, provider],
@@ -177,6 +182,11 @@ function EditorInner({
             </div>
           </DragHandle>
           <BubbleMenu editor={editor} className="bubble-menu popover">
+            {aiEnabled && (
+              <button className="ai-bubble" title="AI 写作：润色、纠错、翻译…" onClick={() => aiStore.open(editor, 'selection')}>
+                ✨ AI
+              </button>
+            )}
             <FormatButton editor={editor} mark="bold" label="B" title="加粗 Ctrl+B" />
             <FormatButton editor={editor} mark="italic" label="I" title="斜体 Ctrl+I" />
             <FormatButton editor={editor} mark="underline" label="U" title="下划线 Ctrl+U" />
@@ -199,6 +209,7 @@ function EditorInner({
       )}
       <EditorContent editor={editor} />
       <SlashMenu />
+      {editor && aiEnabled && !readOnly && <AIWriter editor={editor} pageTitle={pageTitle} />}
       {uploading > 0 && <div className="upload-toast">正在上传 {uploading} 个文件…</div>}
       <input
         ref={fileInput}

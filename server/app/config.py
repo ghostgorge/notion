@@ -95,6 +95,22 @@ class Settings(BaseSettings):
     # 为 true 时，SSO 首次登录的用户自动创建账号；否则需要管理员先创建同邮箱的账号
     sso_auto_create: bool = True
 
+    # ---------------- 第四阶段 ----------------
+    # 向量化（语义检索 / 知识问答）：OpenAI 兼容的 /embeddings 接口（bge-m3、bge-large-zh、m3e 等）
+    embedding_enabled: bool = False
+    embedding_base_url: str = ""  # 为空时使用 AI_BASE_URL
+    embedding_api_key: str = ""  # 为空时使用 AI_API_KEY
+    embedding_model: str = "bge-m3"
+    # 向量维度必须与模型一致（bge-m3 为 1024）。修改后需执行：docker compose exec api python -m app.cli reindex --reset
+    embedding_dim: int = 1024
+    embedding_batch: int = 16
+    embedding_timeout: float = 60.0
+    chunk_size: int = 600
+    chunk_overlap: int = 80
+    # 知识问答：检索的片段数量与上下文长度上限
+    rag_top_k: int = 8
+    rag_max_context_chars: int = 9000
+
     # 审计日志保留天数
     audit_retention_days: int = 365
     # 允许 Webhook 推送到的地址前缀，逗号分隔；为空表示不限制

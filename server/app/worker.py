@@ -21,7 +21,7 @@ import httpx
 from sqlalchemy import delete, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from . import automations, events, fileproc
+from . import automations, events, fileproc, semantic
 from .config import get_settings
 from .db import SessionLocal
 from .models import AuditLog, File, Job, Page, Webhook, WebhookDelivery
@@ -47,6 +47,8 @@ async def _file_process(session: AsyncSession, payload: dict) -> None:
             "page_title": page.title if page else "", "text_source": record.text_source,
             "text_length": len(record.extracted_text or ""),
         })
+    if record.page_id is not None and record.extracted_text:
+        await semantic.schedule_file(session, record.id)
     await session.commit()
 
 
@@ -105,7 +107,19 @@ async def _webhook_failed(session: AsyncSession, payload: dict, error: str) -> N
     await session.execute(update(WebhookDelivery).where(WebhookDelivery.id == uuid.UUID(payload["delivery_id"])).values(status="failed"))
 
 
+async def _index_page(session: AsyncSession, payload: dict) -> None:
+    await semantic.index_page(session, uuid.UUID(payload["page_id"]))
+    await session.commit()
+
+
+async def _index_file(session: AsyncSession, payload: dict) -> None:
+    await semantic.index_file(session, uuid.UUID(payload["file_id"]))
+    await session.commit()
+
+
 HANDLERS: dict[str, Handler] = {
+    "index.page": _index_page,
+    "index.file": _index_file,
     "file.process": _file_process,
     "webhook.deliver": _webhook_deliver,
     "automation.run": automations.handle,
@@ -212,8 +226,8 @@ async def main() -> None:
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGTERM, signal.SIGINT):
         loop.add_signal_handler(sig, stop.set)
-    log.info("worker started, concurrency=%s, tools: tesseract=%s ffmpeg=%s pdftoppm=%s",
-             s.worker_concurrency, fileproc.has_tool("tesseract"), fileproc.has_tool("ffmpeg"), fileproc.has_tool("pdftoppm"))
+    log.info("worker started, concurrency=%s, embedding=%s, tools: tesseract=%s ffmpeg=%s pdftoppm=%s",
+             s.worker_concurrency, s.embedding_enabled, fileproc.has_tool("tesseract"), fileproc.has_tool("ffmpeg"), fileproc.has_tool("pdftoppm"))
 
     async def lane() -> None:
         while not stop.is_set():
@@ -230,6 +244,22 @@ async def main() -> None:
                 continue
             await execute(job)
 
+    async def index_sweep() -> None:
+        # 每 5 分钟补齐检索索引（新建 / 修改后漏排的页面、尚未向量化的片段）
+        while not stop.is_set():
+            try:
+                async with SessionLocal() as session:
+                    n = await semantic.sweep(session)
+                    await session.commit()
+                if n:
+                    log.info("index sweep queued %s pages", n)
+            except Exception:  # noqa: BLE001
+                log.exception("index sweep failed")
+            try:
+                await asyncio.wait_for(stop.wait(), timeout=300)
+            except TimeoutError:
+                pass
+
     async def housekeeping() -> None:
         while not stop.is_set():
             try:
@@ -241,7 +271,7 @@ async def main() -> None:
             except TimeoutError:
                 pass
 
-    await asyncio.gather(*(lane() for _ in range(max(1, s.worker_concurrency))), housekeeping())
+    await asyncio.gather(*(lane() for _ in range(max(1, s.worker_concurrency))), housekeeping(), index_sweep())
     log.info("worker stopped")
 
 

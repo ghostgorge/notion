@@ -112,6 +112,10 @@ async def row_event(
     if changed is not None:
         data["changed"] = changed
     await emit(session, f"row.{event}", page_id=row.id, data=data, actor=actor)
+    if event != "deleted":
+        from . import semantic
+
+        await semantic.schedule_page(session, row.id)
     # 自动化执行产生的修改不会再次触发自动化，避免死循环
     if from_automation or event == "deleted":
         return

@@ -7,8 +7,9 @@ import SettingsDialog from './SettingsDialog'
 import TemplatesDialog from './TemplatesDialog'
 import ImportDialog from './ImportDialog'
 import NotificationsDialog from './NotificationsDialog'
+import AskDialog from './AskDialog'
 
-export type DialogName = 'search' | 'trash' | 'settings' | 'templates' | 'import' | 'notifications' | null
+export type DialogName = 'search' | 'trash' | 'settings' | 'templates' | 'import' | 'notifications' | 'ask' | null
 
 /** 新建页面的位置：父页面，或团队空间 / 私人的顶层。 */
 export interface NewTarget {
@@ -63,6 +64,7 @@ export default function Layout() {
         {dialog === 'templates' && <TemplatesDialog target={target} onClose={close} />}
         {dialog === 'import' && <ImportDialog target={target} onClose={close} />}
         {dialog === 'notifications' && <NotificationsDialog onClose={close} />}
+        {dialog === 'ask' && <AskDialog scopeId={target.parentId} onClose={close} />}
       </div>
     </UIContext.Provider>
   )

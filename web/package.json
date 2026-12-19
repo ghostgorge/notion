@@ -25,6 +25,8 @@
     "@tiptap/starter-kit": "^3.35.3",
     "@tiptap/suggestion": "^3.35.3",
     "@tiptap/y-tiptap": "^3.3.3",
+    "dompurify": "^3.5.1",
+    "marked": "^16.4.2",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-router-dom": "^7.18.8",

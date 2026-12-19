@@ -237,6 +237,8 @@ class SearchHit(BaseModel):
     # 命中的是页面中的附件时
     file_id: uuid.UUID | None = None
     file_name: str | None = None
+    # keyword：关键词命中；semantic：语义相近；both：两者都命中
+    match: str = "keyword"
 
 
 class ContentOut(BaseModel):

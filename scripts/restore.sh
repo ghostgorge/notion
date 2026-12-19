@@ -11,7 +11,7 @@ read -r -p "将用 $DIR 覆盖当前所有数据，确认请输入 yes：" ok
 
 set -a; . ./.env; set +a
 echo "==> 停止应用服务"
-docker compose stop web collab api
+docker compose stop web collab worker api
 
 echo "==> 恢复数据库"
 docker compose exec -T postgres pg_restore -U "${POSTGRES_USER:-weimian}" -d "${POSTGRES_DB:-weimian}" --clean --if-exists --no-owner < "$DIR/db.dump"

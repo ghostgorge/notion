@@ -38,8 +38,12 @@ export const slashStore = {
 /** 选择文件并上传，由编辑器组件注入具体实现 */
 export type FilePicker = (editor: Editor, kind: 'image' | 'file') => void
 
-export function buildItems(pickFile: FilePicker): SlashItem[] {
+export function buildItems(pickFile: FilePicker, openAI?: (editor: Editor) => void): SlashItem[] {
+  const ai: SlashItem[] = openAI
+    ? [{ title: 'AI 写作', hint: '续写、生成大纲或按要求写作', icon: '✨', keywords: ['ai', 'xz', 'write', 'gpt'], run: (e, r) => { e.chain().focus().deleteRange(r).run(); openAI(e) } }]
+    : []
   return [
+    ...ai,
     { title: '正文', hint: '普通段落', icon: '¶', keywords: ['text', 'paragraph', 'zw'], run: (e, r) => e.chain().focus().deleteRange(r).setParagraph().run() },
     { title: '一级标题', hint: '大标题', icon: 'H1', keywords: ['h1', 'heading', 'bt'], run: (e, r) => e.chain().focus().deleteRange(r).setHeading({ level: 1 }).run() },
     { title: '二级标题', hint: '中标题', icon: 'H2', keywords: ['h2', 'heading', 'bt'], run: (e, r) => e.chain().focus().deleteRange(r).setHeading({ level: 2 }).run() },
@@ -56,8 +60,8 @@ export function buildItems(pickFile: FilePicker): SlashItem[] {
   ]
 }
 
-export function createSlashCommand(pickFile: FilePicker) {
-  const all = buildItems(pickFile)
+export function createSlashCommand(pickFile: FilePicker, openAI?: (editor: Editor) => void) {
+  const all = buildItems(pickFile, openAI)
   return Extension.create({
     name: 'slashCommand',
     addProseMirrorPlugins() {

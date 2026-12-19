@@ -10,14 +10,14 @@
 
 ## 当前进度
 
-第一、二阶段已完成。
+四个阶段均已完成。
 
 | 阶段 | 内容 | 状态 |
 |---|---|---|
 | 第一阶段 | 账号登录、页面树、块编辑器、实时协同、文件上传、全文搜索、Docker 部署、大模型接口预留 | ✅ 已完成 |
 | 第二阶段 | 数据库与多视图（表格/看板/日历/画廊/列表）、页面级权限与团队、评论与通知、历史版本、模板、导入导出 | ✅ 已完成 |
 | 第三阶段 | 多模态解析（OCR / 语音转文字）、自动化规则、API / Webhook、LDAP / SSO、审计日志 | ✅ 已完成 |
-| 第四阶段 | 内网大模型应用（问答、写作）、语义检索 | 未开始（接口已预留） |
+| 第四阶段 | 内网大模型应用（知识问答、写作助手）、语义检索 | ✅ 已完成 |
 
 ### 第一阶段功能
 
@@ -93,6 +93,30 @@
 |---|---|
 | ![Webhook](docs/images/webhooks.png) | ![审计日志](docs/images/audit.png) |
 
+### 第四阶段功能
+
+全部对接内网自行部署的模型，数据不出内网。大模型与向量模型都使用 OpenAI 兼容接口（vLLM、Ollama、Xinference、LocalAI 等），两者可以分开部署。
+
+- **语义检索**：页面标题、正文、数据库记录（含字段值）和附件识别出的文字按段切块（默认 600 字、重叠 80 字），由 worker 调用向量模型（推荐 `bge-m3`）生成向量，存入 PostgreSQL 的 pgvector 扩展（HNSW 索引）。
+  - 搜索（Ctrl + K）同时做关键词检索和语义检索，用 RRF 算法合并排序；只靠语义命中的结果标为「语义相关」，例如搜「差旅开销」能找到《出差管理办法》。
+  - 编辑后约 5 秒更新索引，内容没变的段落不会重复计算向量。后台每 5 分钟巡检一次，补齐遗漏或失败的索引；页面删除后索引自动清理。
+  - 向量服务不可用时自动退回关键词检索，不影响使用。
+- **知识问答**（侧边栏「✨ 知识问答」，或页面菜单「就本页及子页面提问」）：
+  - 在当前用户**有权查看**的页面、数据库记录和附件中检索相关片段，再交给大模型作答。回答逐字流式显示，关键结论后标注 [1]、[2] 引用编号，点击即可跳到出处。
+  - 支持多轮追问（如「那年假呢？」会结合上一个问题检索）；可限定只在某个页面及其子页面中提问。
+  - 检索不到资料时直接告知「知识库中没有找到相关内容」，不调用大模型，避免编造。
+- **写作助手**（编辑器内）：
+  - 选中文字后点浮动工具栏的「✨ AI」：润色、纠正错别字、缩写、扩写、总结、中英互译，或输入自定义要求（如「改成正式的通知语气」）。
+  - 在空行输入「/AI」：续写、生成大纲、总结上文，或按要求生成内容（如「写一份项目启动会议程」）。
+  - 结果先在面板中预览，可以替换选中内容、插入到下方、重新生成或复制；插入的内容保留标题、列表、表格等格式，并实时同步给其他协作者。
+- **运维**：更换向量模型或维度后执行 `docker compose exec api python -m app.cli reindex --reset` 重建索引（后台进行，期间关键词检索照常可用）。
+
+| 知识问答（带引用） | 写作助手 |
+|---|---|
+| ![知识问答](docs/images/ask.png) | ![写作助手](docs/images/ai-writer.png) |
+
+![语义检索](docs/images/search-semantic.png)
+
 ## 架构
 
 ```
@@ -100,10 +124,10 @@
                               ├── /api/*     ──▶ api（FastAPI，4 个进程）──┐
                               └── /collab/*  ──▶ collab（协同服务，单进程）─┤
                                                                          ▼
-                                                     postgres（业务数据 + 文档内容 + 任务队列）
+                                                     postgres（业务数据 + 文档内容 + 任务队列 + pgvector 向量索引）
                                                      files 数据卷 / S3（上传的文件）
                                                                          ▲
-                     worker（后台任务：附件解析 / OCR / 语音转写 / 自动化 / Webhook）─┘
+                     worker（后台任务：附件解析 / OCR / 语音转写 / 向量索引 / 自动化 / Webhook）─┘
 ```
 
 | 组件 | 技术 |
@@ -111,9 +135,10 @@
 | 前端 | React 19 + TypeScript + Vite；编辑器 TipTap 3（ProseMirror）；协同 Yjs + y-websocket |
 | 接口服务 | Python 3.12、FastAPI、SQLAlchemy 2（异步）、Alembic 数据库迁移、JWT 登录 |
 | 协同服务 | Python 自研，与 y-websocket 协议兼容，基于 pycrdt（Yjs 的 Rust 实现 Yrs） |
-| 数据库 | PostgreSQL 16 |
+| 数据库 | PostgreSQL 16 + pgvector（HNSW 向量索引） |
 | 文件存储 | 本地数据卷（默认），或任意 S3 兼容对象存储 |
 | 网关 | Nginx，支持 HTTPS |
+| 大模型接入 | OpenAI 兼容的 `/chat/completions`（流式）与 `/embeddings`，SSE 推送到浏览器；Markdown 结果经 DOMPurify 过滤后再显示 |
 | 后台任务 | 基于 PostgreSQL 的任务队列（`FOR UPDATE SKIP LOCKED`，可多副本）；Ubuntu 24.04 镜像内置 Tesseract（中英文）、ffmpeg、poppler |
 
 协同服务的设计要点：
@@ -145,7 +170,7 @@ docker compose up -d
 
 ```bash
 WEIMIAN_VERSION=1.0.0 ./scripts/offline-pack.sh
-# 生成 offline/weimian-1.0.0.tar.gz（约 700 MB，包含全部镜像；其中 worker 镜像自带 OCR 与音视频处理工具）
+# 生成 offline/weimian-1.0.0.tar.gz（约 580 MB，包含全部镜像；其中 worker 镜像自带 OCR 与音视频处理工具）
 ```
 
 把安装包拷到内网服务器后执行：
@@ -187,6 +212,11 @@ tar xzf weimian-1.0.0.tar.gz && cd weimian-1.0.0
 | `API_WORKERS` | 4 | 接口服务进程数 |
 | `AI_ENABLED` | false | 是否开启大模型功能 |
 | `AI_BASE_URL` / `AI_MODEL` / `AI_API_KEY` | — | 大模型服务地址（OpenAI 兼容，如 `http://10.0.0.10:8000/v1`）、模型名、密钥 |
+| `EMBEDDING_ENABLED` | false | 是否开启语义检索（知识问答也会用到；关闭时问答只用关键词召回） |
+| `EMBEDDING_BASE_URL` / `EMBEDDING_MODEL` / `EMBEDDING_API_KEY` | — / bge-m3 / — | 向量模型服务（OpenAI 兼容 `/embeddings`，地址为空时使用 `AI_BASE_URL`） |
+| `EMBEDDING_DIM` | 1024 | 向量维度，必须与模型一致；修改后执行 `app.cli reindex --reset` |
+| `CHUNK_SIZE` / `CHUNK_OVERLAP` | 600 / 80 | 切块长度与重叠（字符） |
+| `RAG_TOP_K` / `RAG_MAX_CONTEXT_CHARS` | 8 / 9000 | 问答召回的片段数、送入大模型的资料字数上限 |
 | `PUBLIC_URL` | — | 对外访问地址，单点登录回调与 Webhook 中的页面链接会用到 |
 | `WORKER_CONCURRENCY` | 2 | 每个 worker 同时处理的任务数 |
 | `OCR_ENABLED` / `OCR_LANGUAGES` | true / chi_sim+eng | 图片与扫描版 PDF 的文字识别 |
@@ -206,7 +236,20 @@ tar xzf weimian-1.0.0.tar.gz && cd weimian-1.0.0
 docker compose exec api python -m app.cli reset-password --email 某人@corp.local
 docker compose exec api python -m app.cli create-admin --email admin@corp.local
 docker compose logs -f collab           # 查看协同服务日志
+docker compose exec api python -m app.cli reindex   # 重新建立全部检索索引
 ```
+
+### 从第三阶段升级到第四阶段
+
+第四阶段的数据库镜像换成了带 pgvector 扩展的 `pgvector/pgvector:pg16`。旧镜像 `postgres:16-alpine` 与新镜像的系统 C 库不同，中文排序规则不兼容，不能直接沿用原数据目录，需要做一次「导出 → 新镜像建库 → 导入」：
+
+```bash
+git pull                              # 或解压新的离线安装包到原目录
+docker compose build                  # 离线安装包可跳过
+./scripts/upgrade-pgvector.sh         # 自动备份、迁移并启动；原数据卷会完整复制一份保留
+```
+
+离线安装包的 `offline-install.sh` 检测到旧数据库镜像时会自动执行这一步。迁移会停机几分钟（视数据量而定），升级后后台会自动为已有内容建立索引。
 
 建议用 cron 每天备份一次：`0 2 * * * cd /opt/weimian && ./scripts/backup.sh >> backups/backup.log 2>&1`
 
@@ -218,7 +261,9 @@ docker compose logs -f collab           # 查看协同服务日志
 
 | 测试 | 结果 |
 |---|---|
-| 后端自动化测试（67 项：账号、页面树、回收站、搜索、文件、AI 接口、协同协议；权限与团队、数据库字段/记录/视图、评论通知、历史版本、模板、导入导出、只读协同连接；附件解析（文本/GB18030、Word、PPT、PDF、图片 OCR、音频转写）、失败重试、自动化（条件、通知、防循环）、API 令牌、正文接口、Webhook 签名/重试/范围/地址白名单、LDAP（含过滤器注入）、OIDC（PKCE、state、域名限制）、审计日志、过期清理） | 全部通过 |
+| 后端自动化测试（79 项：账号、页面树、回收站、搜索、文件、AI 接口、协同协议；权限与团队、数据库字段/记录/视图、评论通知、历史版本、模板、导入导出、只读协同连接；附件解析（文本/GB18030、Word、PPT、PDF、图片 OCR、音频转写）、失败重试、自动化（条件、通知、防循环）、API 令牌、正文接口、Webhook 签名/重试/范围/地址白名单、LDAP（含过滤器注入）、OIDC（PKCE、state、域名限制）、审计日志、过期清理；切块、向量索引的增量更新与清理、混合检索排序、权限过滤、问答引用与流式输出、无资料不调用模型、追问、写作助手各项操作、向量维度校验与服务故障降级） | 全部通过 |
+| 第四阶段浏览器端到端测试（`e2e/phase4.mjs`，使用 `e2e/mock-llm.compose.yml` 模拟模型服务）：语义检索命中不含搜索词的文档、知识问答流式回答与引用跳转、多轮追问、选中文字润色替换、「/AI」续写插入、新内容自动入索引 | 全部通过（HTTPS） |
+| 从第三阶段升级（`upgrade-pgvector.sh`，postgres:16-alpine → pgvector） | 71 个页面、9 个账号全部保留，迁移后自动建立索引，各阶段端到端测试均通过 |
 | 第三阶段浏览器端到端测试（`e2e/phase3.mjs`）：上传 PDF 与图片后自动解析、OCR 文字插入页面、搜索命中附件文字、界面配置自动化并自动填写日期与通知、创建 API 令牌读写正文、Webhook 测试推送与失败记录、审计日志 | 全部通过（HTTPS） |
 | 第二阶段浏览器端到端测试（`e2e/phase2.mjs`）：模板建库、看板拖动、表格编辑与新建选项、公式、筛选、日历、记录页面、私人页面隔离、共享与通知、只读、@提及评论、版本恢复实时同步、导出导入 Word、导入 CSV、他人修改自动刷新 | 全部通过（HTTPS） |
 | 浏览器端到端测试：两人同时编辑、光标与头像、同时输入不丢字、粘贴图片、重新打开后内容仍在、搜索、回收站 | 全部通过（HTTP 与 HTTPS 下均通过） |
@@ -232,7 +277,7 @@ docker compose logs -f collab           # 查看协同服务日志
 ## 开发
 
 ```bash
-# 后端（需要一个 PostgreSQL，可以用 docker run -d -p 5432:5432 -e POSTGRES_USER=weimian -e POSTGRES_PASSWORD=weimian postgres:16-alpine）
+# 后端（需要一个 PostgreSQL，可以用 docker run -d -p 5432:5432 -e POSTGRES_USER=weimian -e POSTGRES_PASSWORD=weimian pgvector/pgvector:pg16）
 cd server
 python -m venv .venv && . .venv/bin/activate
 pip install -r requirements-dev.txt
@@ -251,6 +296,9 @@ cd e2e && npm install && npx playwright install chromium
 BASE_URL=http://localhost ADMIN_EMAIL=... ADMIN_PASSWORD=... npm run smoke
 BASE_URL=http://localhost ADMIN_EMAIL=... ADMIN_PASSWORD=... node phase2.mjs
 BASE_URL=http://localhost ADMIN_EMAIL=... ADMIN_PASSWORD=... node phase3.mjs
+# 第四阶段需要模型服务；没有时可用模拟服务：
+# COMPOSE_FILE=docker-compose.yml:e2e/mock-llm.compose.yml docker compose up -d
+BASE_URL=http://localhost ADMIN_EMAIL=... ADMIN_PASSWORD=... node phase4.mjs
 BASE_URL=http://localhost ADMIN_EMAIL=... ADMIN_PASSWORD=... EDITORS=100 READERS=300 npm run load
 ```
 

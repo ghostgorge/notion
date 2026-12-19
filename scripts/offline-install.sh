@@ -25,5 +25,14 @@ fi
 # 每次安装/升级都切换到安装包对应的镜像版本
 sed -i "s/^WEIMIAN_VERSION=.*/$(cat VERSION)/" .env
 
+# 从第三阶段及更早版本升级：数据库需从 postgres:16-alpine 迁到带 pgvector 的镜像
+if [ -n "$(docker compose ps -aq postgres 2>/dev/null || true)" ]; then
+  img="$(docker inspect -f '{{.Config.Image}}' "$(docker compose ps -aq postgres)")"
+  if [ "$img" = "postgres:16-alpine" ]; then
+    echo "==> 检测到旧版数据库镜像（$img），先执行数据库迁移"
+    ./scripts/upgrade-pgvector.sh
+  fi
+fi
+
 docker compose up -d
 echo "==> 启动完成，访问 http://<本机 IP>:$(grep ^HTTP_PORT .env | cut -d= -f2)"

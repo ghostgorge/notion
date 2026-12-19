@@ -27,6 +27,16 @@ x-server-env: &server-env
   AI_BASE_URL: ${AI_BASE_URL:-}
   AI_API_KEY: ${AI_API_KEY:-}
   AI_MODEL: ${AI_MODEL:-}
+  EMBEDDING_ENABLED: ${EMBEDDING_ENABLED:-false}
+  EMBEDDING_BASE_URL: ${EMBEDDING_BASE_URL:-}
+  EMBEDDING_API_KEY: ${EMBEDDING_API_KEY:-}
+  EMBEDDING_MODEL: ${EMBEDDING_MODEL:-bge-m3}
+  EMBEDDING_DIM: ${EMBEDDING_DIM:-1024}
+  EMBEDDING_BATCH: ${EMBEDDING_BATCH:-16}
+  CHUNK_SIZE: ${CHUNK_SIZE:-600}
+  CHUNK_OVERLAP: ${CHUNK_OVERLAP:-80}
+  RAG_TOP_K: ${RAG_TOP_K:-8}
+  RAG_MAX_CONTEXT_CHARS: ${RAG_MAX_CONTEXT_CHARS:-9000}
   PUBLIC_URL: ${PUBLIC_URL:-}
   WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-2}
   OCR_ENABLED: ${OCR_ENABLED:-true}
@@ -60,7 +70,8 @@ x-server-env: &server-env
 
 services:
   postgres:
-    image: postgres:16-alpine
+    # 含 pgvector 扩展的 PostgreSQL 16（语义检索所需）
+    image: ${POSTGRES_IMAGE:-pgvector/pgvector:pg16}
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-weimian}

@@ -65,6 +65,11 @@ export default function SearchDialog({ onClose }: { onClose: () => void }) {
             <span className="search-hit-body">
               <span className="search-hit-title">
                 <Highlight text={pageTitle(h.title)} q={q.trim()} />
+                {h.match === 'semantic' && (
+                  <span className="search-file-tag semantic" title="内容语义相近（未必包含搜索词）">
+                    语义相关
+                  </span>
+                )}
                 {h.file_name && (
                   <span className="search-file-tag" title="命中附件中的文字">
                     📎 <Highlight text={h.file_name} q={q.trim()} />

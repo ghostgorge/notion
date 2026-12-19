@@ -42,7 +42,7 @@ from pycrdt import (
 from sqlalchemy import update
 from sqlalchemy.dialects.postgresql import insert
 
-from . import events
+from . import events, semantic
 from .collab_client import internal_token
 from .config import get_settings
 from .content import write_json
@@ -106,6 +106,7 @@ async def save_snapshot(page_id: uuid.UUID, doc: Doc, user_id: uuid.UUID | None)
             event = "row.updated" if page.kind == "row" else "page.updated"
             await events.emit(session, event, page_id=page_id, actor=actor,
                               data={**events.page_payload(page), "changed": ["content"]})
+            await semantic.schedule_page(session, page_id)
         await session.commit()
 
 

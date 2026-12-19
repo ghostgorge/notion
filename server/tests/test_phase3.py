@@ -108,7 +108,7 @@ async def test_file_processing_text_office_pdf(member):
         "bin": await _upload(member, pid, "data.bin", b"\x00\x01", "application/octet-stream"),
     }
     assert files["txt"]["status"] == "pending"
-    assert await worker.run_pending() == 5
+    assert await worker.run_pending() >= 5
 
     listed = {f["name"]: f for f in (await member.get(f"/api/files/page/{pid}")).json()}
     assert listed["笔记.txt"]["status"] == "done" and listed["笔记.txt"]["text_source"] == "text"

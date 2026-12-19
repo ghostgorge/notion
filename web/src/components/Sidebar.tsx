@@ -85,6 +85,11 @@ export default function Sidebar({ open, onCollapse }: { open: Open; onCollapse: 
           <span className="nav-icon">⌕</span>搜索<kbd>Ctrl K</kbd>
         </button>
         <HomeButton />
+        {config?.ai_enabled && (
+          <button onClick={() => open('ask')}>
+            <span className="nav-icon">✨</span>知识问答
+          </button>
+        )}
         <button
           onClick={() => {
             setUnread(0)

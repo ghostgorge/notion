@@ -202,6 +202,7 @@ export interface SearchHit {
   updated_at: string
   file_id?: string | null
   file_name?: string | null
+  match?: 'keyword' | 'semantic' | 'both'
 }
 
 export interface UploadedFile {
@@ -230,6 +231,7 @@ export interface PublicConfig {
   oidc_button_text?: string
   asr_enabled?: boolean
   ocr_enabled?: boolean
+  semantic_search?: boolean
 }
 
 export interface ApiToken {
