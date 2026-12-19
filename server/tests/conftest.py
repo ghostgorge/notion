@@ -25,10 +25,15 @@ from app.security import hash_password  # noqa: E402
 
 ADMIN = {"email": "admin@test.local", "password": "admin-pass-123"}
 MEMBER = {"email": "member@test.local", "password": "member-pass-123"}
+OTHER = {"email": "other@test.local", "password": "other-pass-123"}
 
 
 @pytest.fixture(scope="session", autouse=True)
 async def _schema():
+    # 接口服务对协同服务的内部调用直接走进程内的协同应用
+    from app import collab, collab_client
+
+    collab_client.transport = httpx.ASGITransport(app=collab.app)
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.drop_all)
         await conn.run_sync(Base.metadata.create_all)
@@ -44,6 +49,7 @@ async def _clean():
     async with SessionLocal() as session:
         session.add(User(email=ADMIN["email"], name="管理员", password_hash=hash_password(ADMIN["password"]), role="admin"))
         session.add(User(email=MEMBER["email"], name="成员", password_hash=hash_password(MEMBER["password"])))
+        session.add(User(email=OTHER["email"], name="同事", password_hash=hash_password(OTHER["password"])))
         await session.commit()
     yield
 
@@ -74,3 +80,11 @@ async def member():
     client = await _client_for(MEMBER)
     yield client
     await client.aclose()
+
+
+@pytest.fixture
+async def other():
+    client = await _client_for(OTHER)
+    yield client
+    await client.aclose()
+

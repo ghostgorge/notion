@@ -2,11 +2,14 @@ import { useNavigate } from 'react-router-dom'
 import { useAuth } from '../lib/auth'
 import { usePages } from '../lib/pages'
 import { pageTitle, relativeTime } from '../lib/util'
+import { pageIcon } from './Sidebar'
+import { useUI } from './Layout'
 
 export default function Home() {
   const { user } = useAuth()
   const { pages, createPage } = usePages()
   const navigate = useNavigate()
+  const { open } = useUI()
   const recent = [...pages].sort((a, b) => b.updated_at.localeCompare(a.updated_at)).slice(0, 8)
 
   const hour = new Date().getHours()
@@ -25,6 +28,21 @@ export default function Home() {
         }}
       >
         ＋ 新建页面
+      </button>{' '}
+      <button
+        className="btn"
+        onClick={async () => {
+          const p = await createPage(null, { kind: 'database' })
+          navigate(`/p/${p.id}`)
+        }}
+      >
+        🗃 新建数据库
+      </button>{' '}
+      <button className="btn" onClick={() => open('templates')}>
+        🧩 从模板新建
+      </button>{' '}
+      <button className="btn" onClick={() => open('import')}>
+        ⇪ 导入
       </button>
       <h3>最近更新</h3>
       {recent.length === 0 ? (
@@ -33,7 +51,7 @@ export default function Home() {
         <div className="recent-grid">
           {recent.map((p) => (
             <button key={p.id} className="recent-card" onClick={() => navigate(`/p/${p.id}`)}>
-              <span className="recent-icon">{p.icon || '📄'}</span>
+              <span className="recent-icon">{pageIcon(p)}</span>
               <span className="recent-title">{pageTitle(p.title)}</span>
               <span className="muted small">{relativeTime(p.updated_at)}</span>
             </button>

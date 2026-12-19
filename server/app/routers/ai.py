@@ -9,6 +9,7 @@ from ..ai import SUMMARY_PROMPT, LLMError, LLMProvider, get_provider, page_conte
 from ..db import get_session
 from ..models import Page, PageContent, User
 from ..schemas import AIStatus, ChatIn
+from ..permissions import require
 from ..security import current_user
 
 router = APIRouter(prefix="/api/ai", tags=["ai"])
@@ -21,10 +22,11 @@ def _require_provider() -> LLMProvider:
     return provider
 
 
-async def _page_context(session: AsyncSession, page_id: uuid.UUID) -> dict:
+async def _page_context(session: AsyncSession, page_id: uuid.UUID, user: User) -> dict:
     page = await session.get(Page, page_id)
     if page is None or page.deleted_at is not None:
         raise HTTPException(404, "页面不存在")
+    await require(session, user, page_id, "view")
     content = await session.get(PageContent, page_id)
     return page_context_message(page.title, content.text if content else "")
 
@@ -36,12 +38,12 @@ async def status(_: User = Depends(current_user)):
 
 
 @router.post("/chat")
-async def chat(body: ChatIn, _: User = Depends(current_user), session: AsyncSession = Depends(get_session)):
+async def chat(body: ChatIn, user: User = Depends(current_user), session: AsyncSession = Depends(get_session)):
     """通用对话接口。stream=true 时以 SSE（text/event-stream）逐段返回。"""
     provider = _require_provider()
     messages = [m.model_dump() for m in body.messages]
     if body.page_id is not None:
-        messages.insert(0, await _page_context(session, body.page_id))
+        messages.insert(0, await _page_context(session, body.page_id, user))
 
     if not body.stream:
         try:
@@ -61,9 +63,9 @@ async def chat(body: ChatIn, _: User = Depends(current_user), session: AsyncSess
 
 
 @router.post("/pages/{page_id}/summarize")
-async def summarize(page_id: uuid.UUID, _: User = Depends(current_user), session: AsyncSession = Depends(get_session)):
+async def summarize(page_id: uuid.UUID, user: User = Depends(current_user), session: AsyncSession = Depends(get_session)):
     provider = _require_provider()
-    messages = [await _page_context(session, page_id), {"role": "user", "content": SUMMARY_PROMPT}]
+    messages = [await _page_context(session, page_id, user), {"role": "user", "content": SUMMARY_PROMPT}]
     try:
         return {"content": await provider.chat(messages)}
     except LLMError as exc:

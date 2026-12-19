@@ -29,6 +29,7 @@ export interface Peer {
 interface Props {
   pageId: string
   user: User
+  readOnly?: boolean
   maxUploadMb: number
   onStatus: (s: SyncStatus) => void
   onPeers: (p: Peer[]) => void
@@ -70,6 +71,7 @@ export default function CollabEditor(props: Props) {
 function EditorInner({
   pageId,
   user,
+  readOnly = false,
   maxUploadMb,
   doc,
   provider,
@@ -134,6 +136,7 @@ function EditorInner({
   const editor = useEditor(
     {
       extensions,
+      editable: !readOnly,
       editorProps: {
         attributes: { class: 'prose', spellcheck: 'false' },
         handlePaste: (_view, event) => {
@@ -166,7 +169,7 @@ function EditorInner({
 
   return (
     <div className="editor-wrap">
-      {editor && (
+      {editor && !readOnly && (
         <>
           <DragHandle editor={editor}>
             <div className="drag-grip" title="拖动以移动块">

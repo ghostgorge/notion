@@ -1,10 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Link, useNavigate, useParams } from 'react-router-dom'
-import { api, type PageDetail } from '../lib/api'
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { api, atLeast, download, LEVEL_NAMES, type PageDetail } from '../lib/api'
 import { useAuth } from '../lib/auth'
 import { usePages } from '../lib/pages'
 import { initials, pageTitle, relativeTime } from '../lib/util'
 import CollabEditor, { type Peer, type SyncStatus } from '../editor/CollabEditor'
+import DatabaseView from '../database/DatabaseView'
+import RowProperties from '../database/RowProperties'
+import ShareDialog from './ShareDialog'
+import CommentsPanel from './CommentsPanel'
+import HistoryDialog from './HistoryDialog'
 
 const ICONS = ['📄', '📝', '📌', '📅', '📊', '📈', '📁', '📚', '💡', '🎯', '🚀', '✅', '⭐', '🔥', '🧩', '🛠', '🏷', '💬', '📣', '🔒', '🧪', '🗂', '🌐', '🏢']
 
@@ -23,6 +28,15 @@ export default function PageView() {
   const [iconPicker, setIconPicker] = useState(false)
   const [menu, setMenu] = useState(false)
   const [summary, setSummary] = useState<{ loading: boolean; text: string } | null>(null)
+  const [params, setParams] = useSearchParams()
+  const [panel, setPanel] = useState<'share' | 'history' | null>(null)
+  const showComments = params.get('comments') === '1'
+  const setShowComments = (on: boolean) => {
+    const next = new URLSearchParams(params)
+    if (on) next.set('comments', '1')
+    else next.delete('comments')
+    setParams(next, { replace: true })
+  }
   const saveTimer = useRef<number | undefined>(undefined)
   const titleRef = useRef<HTMLTextAreaElement>(null)
 
@@ -59,6 +73,9 @@ export default function PageView() {
 
   const onStatus = useCallback((s: SyncStatus) => setStatus(s), [])
   const onPeers = useCallback((p: Peer[]) => setPeers(p), [])
+  const reload = useCallback(() => {
+    if (pageId) api.page(pageId).then(setDetail).catch(() => {})
+  }, [pageId])
 
   if (error) {
     return (
@@ -72,11 +89,17 @@ export default function PageView() {
   }
   if (!detail || !pageId) return <div className="splash">加载中…</div>
 
+  const canEdit = atLeast(detail.my_level, 'edit')
+  const isDb = detail.kind === 'database'
+  const isRow = detail.kind === 'row'
+
   const changeTitle = (value: string) => {
     setTitle(value)
     patchLocal(pageId, { title: value })
     window.clearTimeout(saveTimer.current)
-    saveTimer.current = window.setTimeout(() => api.updatePage(pageId, { title: value }), 400)
+    saveTimer.current = window.setTimeout(() => {
+      api.updatePage(pageId, { title: value }).catch((err) => alert(err instanceof Error ? err.message : '保存失败'))
+    }, 400)
   }
 
   const setIcon = async (icon: string | null) => {
@@ -99,6 +122,24 @@ export default function PageView() {
     await api.trashPage(pageId)
     await Promise.all([refresh(), refreshFavorites()])
     navigate(detail.parent_id ? `/p/${detail.parent_id}` : '/')
+  }
+
+  const toggleTemplate = async () => {
+    setMenu(false)
+    const next = !detail.is_template
+    await api.updatePage(pageId, { is_template: next })
+    setDetail({ ...detail, is_template: next })
+    alert(next ? '已设为模板，可在「新建 → 从模板新建」中使用' : '已取消模板')
+  }
+
+  const exportAs = (format: 'md' | 'html' | 'docx' | 'pdf') => {
+    setMenu(false)
+    if (format === 'pdf') {
+      // 使用浏览器打印（选择「另存为 PDF」），打印样式只保留正文
+      window.print()
+      return
+    }
+    download(`/api/pages/${pageId}/export?format=${format}`)
   }
 
   const summarize = async () => {
@@ -128,10 +169,12 @@ export default function PageView() {
           <span className="current">{pageTitle(title)}</span>
         </nav>
         <div className="page-bar-right">
-          <span className={`sync sync-${status}`} title={STATUS_TEXT[status]}>
-            <i />
-            {STATUS_TEXT[status]}
-          </span>
+          {!isDb && (
+            <span className={`sync sync-${status}`} title={STATUS_TEXT[status]}>
+              <i />
+              {STATUS_TEXT[status]}
+            </span>
+          )}
           <div className="peers">
             {peers.slice(0, 5).map((p) => (
               <span key={p.clientId} className="avatar small" style={{ background: p.color }} title={`${p.name} 正在编辑`}>
@@ -140,7 +183,16 @@ export default function PageView() {
             ))}
             {peers.length > 5 && <span className="avatar small more">+{peers.length - 5}</span>}
           </div>
+          {!canEdit && <span className="tag readonly-tag">{LEVEL_NAMES[detail.my_level]}</span>}
           <span className="muted small">编辑于 {relativeTime(byId.get(pageId)?.updated_at ?? detail.updated_at)}</span>
+          <button className="btn small" onClick={() => setPanel('share')}>
+            共享
+          </button>
+          {!isDb && (
+            <button className={`icon-btn ${showComments ? 'on' : ''}`} title="评论" onClick={() => setShowComments(!showComments)}>
+              💬
+            </button>
+          )}
           <button className={`icon-btn ${detail.is_favorite ? 'starred' : ''}`} title={detail.is_favorite ? '取消收藏' : '收藏'} onClick={toggleFavorite}>
             {detail.is_favorite ? '★' : '☆'}
           </button>
@@ -150,7 +202,26 @@ export default function PageView() {
             </button>
             {menu && (
               <div className="popover page-menu" onMouseLeave={() => setMenu(false)}>
-                {config?.ai_enabled && <button onClick={summarize}>✨ AI 生成摘要</button>}
+                {config?.ai_enabled && !isDb && <button onClick={summarize}>✨ AI 生成摘要</button>}
+                {!isDb && <button onClick={() => { setMenu(false); setPanel('history') }}>🕘 历史版本</button>}
+                {!isDb && (
+                  <>
+                    <div className="pop-divider" />
+                    <button onClick={() => exportAs('md')}>导出 Markdown</button>
+                    <button onClick={() => exportAs('docx')}>导出 Word</button>
+                    <button onClick={() => exportAs('html')}>导出 HTML</button>
+                    <button onClick={() => exportAs('pdf')}>打印 / 导出 PDF</button>
+                  </>
+                )}
+                {isDb && (
+                  <>
+                    <div className="pop-divider" />
+                    <button onClick={() => { setMenu(false); download(`/api/databases/${pageId}/export?format=xlsx`) }}>导出 Excel</button>
+                    <button onClick={() => { setMenu(false); download(`/api/databases/${pageId}/export?format=csv`) }}>导出 CSV</button>
+                  </>
+                )}
+                <div className="pop-divider" />
+                {canEdit && !isRow && <button onClick={toggleTemplate}>{detail.is_template ? '取消模板' : '🧩 设为模板'}</button>}
                 <button
                   onClick={() => {
                     navigator.clipboard?.writeText(location.href)
@@ -159,26 +230,31 @@ export default function PageView() {
                 >
                   复制页面链接
                 </button>
-                <button className="danger" onClick={trash}>
-                  移入回收站
-                </button>
+                {canEdit && (
+                  <button className="danger" onClick={trash}>
+                    移入回收站
+                  </button>
+                )}
               </div>
             )}
           </div>
         </div>
       </header>
 
-      <div className="page-body">
+      <div className={`page-layout ${showComments && !isDb ? 'with-comments' : ''}`}>
+      <div className={`page-body ${isDb ? 'wide' : ''}`}>
         <div className="page-head">
           <div className="menu-anchor">
             {detail.icon ? (
-              <button className="page-icon" onClick={() => setIconPicker((v) => !v)}>
+              <button className="page-icon" disabled={!canEdit} onClick={() => setIconPicker((v) => !v)}>
                 {detail.icon}
               </button>
             ) : (
-              <button className="add-icon muted" onClick={() => setIconPicker((v) => !v)}>
-                ☺ 添加图标
-              </button>
+              canEdit && (
+                <button className="add-icon muted" onClick={() => setIconPicker((v) => !v)}>
+                  ☺ 添加图标
+                </button>
+              )
             )}
             {iconPicker && (
               <div className="popover icon-picker" onMouseLeave={() => setIconPicker(false)}>
@@ -201,6 +277,7 @@ export default function PageView() {
             placeholder="无标题"
             rows={1}
             value={title}
+            readOnly={!canEdit}
             maxLength={500}
             onChange={(e) => changeTitle(e.target.value.replace(/\n/g, ''))}
             onKeyDown={(e) => {
@@ -224,15 +301,50 @@ export default function PageView() {
           </div>
         )}
 
-        <CollabEditor
-          key={pageId}
-          pageId={pageId}
-          user={user!}
-          maxUploadMb={config?.max_upload_mb ?? 200}
-          onStatus={onStatus}
-          onPeers={onPeers}
-        />
+        {isRow && detail.parent_id && (
+          <RowProperties
+            rowId={pageId}
+            databaseId={detail.parent_id}
+            onTitle={(t) => setTitle(t)}
+          />
+        )}
+
+        {isDb ? (
+          <DatabaseView key={pageId} databaseId={pageId} />
+        ) : (
+          <CollabEditor
+            key={pageId}
+            pageId={pageId}
+            user={user!}
+            readOnly={!canEdit}
+            maxUploadMb={config?.max_upload_mb ?? 200}
+            onStatus={onStatus}
+            onPeers={onPeers}
+          />
+        )}
       </div>
+      {showComments && !isDb && <CommentsPanel pageId={pageId} level={detail.my_level} onClose={() => setShowComments(false)} />}
+      </div>
+      {panel === 'share' && (
+        <ShareDialog
+          pageId={pageId}
+          onClose={() => setPanel(null)}
+          onChanged={() => {
+            reload()
+            refresh()
+          }}
+        />
+      )}
+      {panel === 'history' && (
+        <HistoryDialog
+          pageId={pageId}
+          level={detail.my_level}
+          onClose={() => {
+            setPanel(null)
+            reload()
+          }}
+        />
+      )}
     </div>
   )
 }

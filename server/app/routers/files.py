@@ -11,6 +11,7 @@ from ..db import get_session
 from ..models import File as FileModel
 from ..models import Page, User
 from ..schemas import FileOut
+from ..permissions import require
 from ..security import current_user
 from ..storage import get_storage
 
@@ -46,6 +47,7 @@ async def upload(
         page = await session.get(Page, page_id)
         if page is None or page.deleted_at is not None:
             raise HTTPException(404, "页面不存在")
+        await require(session, user, page_id, "edit")
 
     file_id = uuid.uuid4()
     key = f"{file_id.hex[:2]}/{file_id.hex}"
@@ -68,11 +70,14 @@ async def upload(
 
 
 @router.get("/{file_id}")
-async def download(file_id: uuid.UUID, _: User = Depends(current_user), session: AsyncSession = Depends(get_session)):
+async def download(file_id: uuid.UUID, user: User = Depends(current_user), session: AsyncSession = Depends(get_session)):
     record = await session.get(FileModel, file_id)
     storage = get_storage()
     if record is None or not await storage.exists(record.storage_key):
         raise HTTPException(404, "文件不存在")
+    if record.page_id is not None:
+        # 附件跟随所在页面的权限
+        await require(session, user, record.page_id, "view")
     inline = record.mime.startswith(_INLINE_PREFIXES) or record.mime in _INLINE_TYPES
     disposition = "inline" if inline else "attachment"
     headers = {

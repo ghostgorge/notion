@@ -21,11 +21,176 @@ export interface Page {
   created_at: string
   updated_at: string
   deleted_at: string | null
+  kind: 'doc' | 'database' | 'row'
+  is_template: boolean
+  share_mode: 'inherit' | 'custom'
+  my_level: Level
+  is_private: boolean
 }
+
+export type Level = 'none' | 'view' | 'comment' | 'edit' | 'full'
+export const LEVEL_RANK: Record<Level, number> = { none: 0, view: 1, comment: 2, edit: 3, full: 4 }
+export const LEVEL_NAMES: Record<Level, string> = { none: '无权访问', view: '可查看', comment: '可评论', edit: '可编辑', full: '完全控制' }
+export const atLeast = (level: Level | undefined, required: Level) => LEVEL_RANK[level ?? 'none'] >= LEVEL_RANK[required]
 
 export interface PageDetail extends Page {
   breadcrumbs: Page[]
   is_favorite: boolean
+  properties: Record<string, unknown>
+  db_schema: DbSchema | null
+}
+
+export interface PermissionEntry {
+  subject_type: 'everyone' | 'user' | 'group'
+  subject_id: string | null
+  level: Exclude<Level, 'none'>
+  name?: string
+}
+
+export interface Sharing {
+  mode: 'inherit' | 'custom'
+  entries: PermissionEntry[]
+  inherited_from: Page | null
+  default_level: Level
+  my_level: Level
+}
+
+export interface Group {
+  id: string
+  name: string
+  description: string
+  member_ids: string[]
+}
+
+export interface Comment {
+  id: string
+  page_id: string
+  parent_id: string | null
+  user_id: string | null
+  body: string
+  resolved_at: string | null
+  created_at: string
+  updated_at: string
+}
+
+export interface Notification {
+  id: string
+  type: 'mention' | 'reply' | 'share' | 'automation' | string
+  page_id: string | null
+  actor_id: string | null
+  body: string
+  read_at: string | null
+  created_at: string
+  page_title: string
+}
+
+export interface Version {
+  id: string
+  page_id: string
+  title: string
+  kind: 'auto' | 'manual' | 'restore'
+  created_by: string | null
+  created_at: string
+  size: number
+}
+
+export type PropType =
+  | 'title' | 'text' | 'number' | 'url' | 'checkbox' | 'select' | 'multi_select' | 'date' | 'person'
+  | 'relation' | 'rollup' | 'formula' | 'created_time' | 'updated_time' | 'created_by'
+
+export interface SelectOption {
+  id: string
+  name: string
+  color: string
+}
+
+export interface Property {
+  id: string
+  name: string
+  type: PropType
+  options?: SelectOption[]
+  database_id?: string
+  relation?: string
+  target?: string
+  fn?: 'count' | 'sum' | 'avg' | 'min' | 'max' | 'show'
+  expression?: string
+  format?: 'number' | 'percent' | 'currency'
+}
+
+export interface DbSchema {
+  properties: Property[]
+}
+
+export interface ViewFilter {
+  property: string
+  op: string
+  value?: unknown
+}
+
+export interface ViewConfig {
+  filters?: ViewFilter[]
+  sorts?: { property: string; direction: 'asc' | 'desc' }[]
+  group_by?: string
+  date_property?: string
+  hidden?: string[]
+  widths?: Record<string, number>
+  cover?: string
+}
+
+export interface DbView {
+  id: string
+  database_id: string
+  name: string
+  type: 'table' | 'board' | 'calendar' | 'gallery' | 'list'
+  config: ViewConfig
+  position: number
+}
+
+export interface Row {
+  id: string
+  title: string
+  icon: string | null
+  properties: Record<string, unknown>
+  position: number
+  created_at: string
+  updated_at: string
+  created_by: string | null
+  updated_by: string | null
+}
+
+export interface RelatedInfo {
+  database_id: string
+  title: string
+  schema: DbSchema | null
+  rows: { id: string; title: string; icon: string | null; properties: Record<string, unknown> }[]
+  missing?: boolean
+}
+
+export interface Database {
+  page: Page
+  schema: DbSchema
+  views: DbView[]
+  rows: Row[]
+  related: Record<string, RelatedInfo>
+  version: string
+  my_level: Level
+}
+
+export interface BuiltinTemplate {
+  key: string
+  name: string
+  icon: string
+  description: string
+  kind: 'doc' | 'database'
+}
+
+export interface CreatePageBody {
+  parent_id?: string | null
+  title?: string
+  icon?: string | null
+  kind?: 'doc' | 'database'
+  private?: boolean
+  template?: string
 }
 
 export interface SearchHit {
@@ -116,8 +281,8 @@ export const api = {
 
   pages: () => request<Page[]>('GET', '/api/pages'),
   page: (id: string) => request<PageDetail>('GET', `/api/pages/${id}`),
-  createPage: (body: { parent_id?: string | null; title?: string }) => request<Page>('POST', '/api/pages', body),
-  updatePage: (id: string, body: { title?: string; icon?: string | null }) =>
+  createPage: (body: CreatePageBody) => request<Page>('POST', '/api/pages', body),
+  updatePage: (id: string, body: { title?: string; icon?: string | null; is_template?: boolean }) =>
     request<Page>('PATCH', `/api/pages/${id}`, body),
   movePage: (id: string, body: { parent_id: string | null; before_id?: string | null }) =>
     request<Page>('POST', `/api/pages/${id}/move`, body),
@@ -138,10 +303,69 @@ export const api = {
     return request<UploadedFile>('POST', '/api/files', form)
   },
 
+  sharing: (id: string) => request<Sharing>('GET', `/api/pages/${id}/sharing`),
+  setSharing: (id: string, body: { mode: 'inherit' | 'custom'; entries: PermissionEntry[] }) =>
+    request<Sharing>('PUT', `/api/pages/${id}/sharing`, body),
+
+  groups: () => request<Group[]>('GET', '/api/groups'),
+  createGroup: (body: { name: string; description: string; member_ids: string[] }) => request<Group>('POST', '/api/groups', body),
+  updateGroup: (id: string, body: { name: string; description: string; member_ids: string[] }) =>
+    request<Group>('PUT', `/api/groups/${id}`, body),
+  deleteGroup: (id: string) => request<void>('DELETE', `/api/groups/${id}`),
+
+  comments: (pageId: string) => request<Comment[]>('GET', `/api/pages/${pageId}/comments`),
+  addComment: (pageId: string, body: { body: string; parent_id?: string | null; mentions?: string[] }) =>
+    request<Comment>('POST', `/api/pages/${pageId}/comments`, body),
+  updateComment: (id: string, body: { body?: string; resolved?: boolean }) => request<Comment>('PATCH', `/api/comments/${id}`, body),
+  deleteComment: (id: string) => request<void>('DELETE', `/api/comments/${id}`),
+
+  notifications: () => request<Notification[]>('GET', '/api/notifications'),
+  unreadCount: () => request<{ count: number }>('GET', '/api/notifications/unread-count'),
+  markRead: (ids?: string[]) => request<void>('POST', '/api/notifications/read', { ids: ids ?? null }),
+
+  versions: (pageId: string) => request<Version[]>('GET', `/api/pages/${pageId}/versions`),
+  version: (id: string) => request<Version & { html: string }>('GET', `/api/versions/${id}`),
+  saveVersion: (pageId: string) => request<Version>('POST', `/api/pages/${pageId}/versions`),
+  restoreVersion: (id: string) => request<Version>('POST', `/api/versions/${id}/restore`),
+
+  templates: () => request<{ builtin: BuiltinTemplate[]; custom: Page[] }>('GET', '/api/templates'),
+  importFile: (file: File, parentId?: string | null, isPrivate = false) => {
+    const form = new FormData()
+    form.append('file', file)
+    if (parentId) form.append('parent_id', parentId)
+    form.append('private', String(isPrivate))
+    return request<Page>('POST', '/api/import', form)
+  },
+
+  database: (id: string) => request<Database>('GET', `/api/databases/${id}`),
+  databaseVersion: (id: string) => request<{ version: string }>('GET', `/api/databases/${id}/version`),
+  putSchema: (id: string, properties: Property[]) =>
+    request<{ schema: DbSchema; version: string }>('PUT', `/api/databases/${id}/schema`, { properties }),
+  createView: (id: string, body: Partial<Pick<DbView, 'name' | 'type' | 'config'>>) => request<DbView>('POST', `/api/databases/${id}/views`, body),
+  updateView: (id: string, body: Partial<Pick<DbView, 'name' | 'type' | 'config' | 'position'>>) =>
+    request<DbView>('PATCH', `/api/views/${id}`, body),
+  deleteView: (id: string) => request<void>('DELETE', `/api/views/${id}`),
+  createRow: (dbId: string, body: { title?: string; properties?: Record<string, unknown>; before_id?: string | null }) =>
+    request<Row>('POST', `/api/databases/${dbId}/rows`, body),
+  updateRow: (id: string, body: { title?: string; icon?: string | null; properties?: Record<string, unknown>; before_id?: string | null; to_end?: boolean }) =>
+    request<Row>('PATCH', `/api/rows/${id}`, body),
+  deleteRow: (id: string) => request<void>('DELETE', `/api/rows/${id}`),
+  duplicateRow: (id: string) => request<Row>('POST', `/api/rows/${id}/duplicate`),
+
   summarize: (pageId: string) => request<{ content: string }>('POST', `/api/ai/pages/${pageId}/summarize`),
 }
 
 export function collabUrl(): string {
   const proto = location.protocol === 'https:' ? 'wss' : 'ws'
   return `${proto}://${location.host}/collab`
+}
+
+/** 触发浏览器下载（带登录 Cookie 的 GET 地址）。 */
+export function download(url: string) {
+  const a = document.createElement('a')
+  a.href = url
+  a.rel = 'noopener'
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
 }

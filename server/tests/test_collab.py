@@ -209,10 +209,10 @@ async def test_authorize(member):
     me = (await member.get("/api/auth/me")).json()
     token = create_token(uuid.UUID(me["id"]))
     scope = {"path": f"/collab/{page['id']}", "query_string": f"token={token}".encode(), "headers": []}
-    assert await authorize(scope) == uuid.UUID(me["id"])
+    assert await authorize(scope) == (uuid.UUID(me["id"]), "edit")
     assert await authorize({**scope, "query_string": b"token=bad"}) is None
     cookie_scope = {**scope, "query_string": b"", "headers": [(b"cookie", f"weimian_token={token}".encode())]}
-    assert await authorize(cookie_scope) == uuid.UUID(me["id"])
+    assert await authorize(cookie_scope) == (uuid.UUID(me["id"]), "edit")
 
     await member.delete(f"/api/pages/{page['id']}")
     assert await authorize(scope) is None

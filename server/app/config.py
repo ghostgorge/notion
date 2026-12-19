@@ -18,6 +18,11 @@ class Settings(BaseSettings):
     db_pool_size: int = 10
     db_max_overflow: int = 10
 
+    # 页面未单独设置权限时，全员的默认权限：view / comment / edit
+    default_page_level: str = "edit"
+    # 协同服务的内部地址（接口服务通过它让协同服务立即保存、替换正在编辑的文档）
+    collab_internal_url: str = "http://collab:8001"
+
     # 首次启动时自动创建的管理员（仅在数据库中没有任何用户时生效）
     admin_email: str | None = None
     admin_password: str | None = None

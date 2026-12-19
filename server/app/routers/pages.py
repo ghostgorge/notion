@@ -2,95 +2,97 @@ import uuid
 from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import delete, func, or_, select, text, update
+from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from .. import pagesvc
+from ..content import markdown_to_json
 from ..db import get_session
-from ..models import Favorite, Page, PageContent, User
-from ..schemas import PageCreate, PageDetail, PageMove, PageOut, PageUpdate, SearchHit
+from ..models import Favorite, Group, Notification, Page, PageContent, PagePermission, User
+from ..permissions import LEVELS, Resolver, at_least, default_level, require, source_page, subject_for
+from ..schemas import (
+    PageCreate,
+    PageDetail,
+    PageMove,
+    PageOut,
+    PageUpdate,
+    PermissionEntry,
+    SearchHit,
+    SharingIn,
+    SharingOut,
+)
 from ..security import current_user
 
 router = APIRouter(prefix="/api", tags=["pages"])
 
-_DESCENDANTS_SQL = text(
-    """
-    WITH RECURSIVE tree AS (
-        SELECT id FROM pages WHERE id = :root
-        UNION ALL
-        SELECT p.id FROM pages p JOIN tree t ON p.parent_id = t.id
-    )
-    SELECT id FROM tree
-    """
-)
 
-_ANCESTORS_SQL = text(
-    """
-    WITH RECURSIVE chain AS (
-        SELECT id, parent_id, 0 AS depth FROM pages WHERE id = :id
-        UNION ALL
-        SELECT p.id, p.parent_id, c.depth + 1 FROM pages p JOIN chain c ON p.id = c.parent_id
-    )
-    SELECT id FROM chain WHERE depth > 0 ORDER BY depth DESC
-    """
-)
-
-
-async def _descendant_ids(session: AsyncSession, root: uuid.UUID) -> list[uuid.UUID]:
-    return list((await session.execute(_DESCENDANTS_SQL, {"root": root})).scalars())
-
-
-async def _live_page(session: AsyncSession, page_id: uuid.UUID) -> Page:
-    page = await session.get(Page, page_id)
-    if page is None or page.deleted_at is not None:
-        raise HTTPException(404, "页面不存在或已被删除")
-    return page
-
-
-async def _next_position(session: AsyncSession, parent_id: uuid.UUID | None) -> float:
-    cond = Page.parent_id.is_(None) if parent_id is None else Page.parent_id == parent_id
-    current = await session.scalar(select(func.max(Page.position)).where(cond, Page.deleted_at.is_(None)))
-    return (current or 0) + 1
+async def _resolver(session: AsyncSession, user: User) -> Resolver:
+    return await Resolver.load(session, await subject_for(session, user))
 
 
 @router.get("/pages", response_model=list[PageOut])
-async def list_pages(_: User = Depends(current_user), session: AsyncSession = Depends(get_session)):
-    """返回全部未删除页面（扁平列表），前端据 parent_id 组装成页面树。"""
-    rows = await session.execute(select(Page).where(Page.deleted_at.is_(None)).order_by(Page.position))
-    return rows.scalars().all()
+async def list_pages(user: User = Depends(current_user), session: AsyncSession = Depends(get_session)):
+    """返回当前用户可见的全部未删除页面（扁平列表，不含数据库记录），前端据 parent_id 组装成页面树。
+
+    如果某页面可见而其上级不可见（单独分享给你的页面），前端把它当作顶层页面显示在「与我共享」中。
+    """
+    r = await _resolver(session, user)
+    rows = await session.execute(
+        select(Page).where(Page.deleted_at.is_(None), Page.kind != "row").order_by(Page.position)
+    )
+    return [pagesvc.page_out(p, r) for p in rows.scalars() if at_least(r.level(p.id), "view")]
 
 
 @router.post("/pages", response_model=PageOut, status_code=201)
 async def create_page(body: PageCreate, user: User = Depends(current_user), session: AsyncSession = Depends(get_session)):
     if body.parent_id is not None:
-        await _live_page(session, body.parent_id)
-    page = Page(
-        parent_id=body.parent_id,
-        title=body.title,
-        icon=body.icon,
-        position=await _next_position(session, body.parent_id),
-        created_by=user.id,
-        updated_by=user.id,
-    )
-    session.add(page)
-    await session.flush()
-    session.add(PageContent(page_id=page.id, text=""))
+        parent = await pagesvc.live_page(session, body.parent_id)
+        if parent.kind != "doc":
+            raise HTTPException(400, "只能在普通页面下新建子页面；数据库记录请通过数据库接口新建")
+        await require(session, user, body.parent_id, "edit")
+
+    async def check_view(pid: uuid.UUID) -> None:
+        await require(session, user, pid, "view")
+
+    common = dict(parent_id=body.parent_id, title=body.title, icon=body.icon, private=body.private)
+    if body.template:
+        page = await pagesvc.from_template(session, user, body.template, check_view=check_view, **common)
+    elif body.kind == "database":
+        page = await pagesvc.new_database(session, user, **common)
+    else:
+        nodes = body.content if body.content is not None else (markdown_to_json(body.markdown) if body.markdown else None)
+        page = await pagesvc.new_page(session, user, nodes=nodes, **common)
     await session.commit()
     await session.refresh(page)
-    return page
+    r = await _resolver(session, user)
+    return pagesvc.page_out(page, r)
 
 
 @router.get("/pages/{page_id}", response_model=PageDetail)
 async def get_page(page_id: uuid.UUID, user: User = Depends(current_user), session: AsyncSession = Depends(get_session)):
-    page = await _live_page(session, page_id)
-    ancestor_ids = list((await session.execute(_ANCESTORS_SQL, {"id": page_id})).scalars())
+    page = await pagesvc.live_page(session, page_id)
+    r = await _resolver(session, user)
+    level = r.level(page_id)
+    if not at_least(level, "view"):
+        raise HTTPException(404, "页面不存在或无权访问")
+    ids = await pagesvc.ancestor_ids(session, page_id)
     crumbs: list[Page] = []
-    if ancestor_ids:
-        found = {p.id: p for p in (await session.execute(select(Page).where(Page.id.in_(ancestor_ids)))).scalars()}
-        crumbs = [found[i] for i in ancestor_ids if i in found]
+    if ids:
+        found = {p.id: p for p in (await session.execute(select(Page).where(Page.id.in_(ids)))).scalars()}
+        # 只显示有权查看的上级
+        crumbs = [found[i] for i in ids if i in found and at_least(r.level(i), "view")]
     fav = await session.get(Favorite, (user.id, page_id))
     detail = PageDetail.model_validate(page)
-    detail.breadcrumbs = [PageOut.model_validate(c) for c in crumbs]
+    detail.my_level = level
+    detail.is_private = r.is_private(page_id)
+    detail.breadcrumbs = [pagesvc.page_out(c, r) for c in crumbs]
     detail.is_favorite = fav is not None
+    detail.properties = page.properties or {}
+    if page.kind == "database":
+        detail.db_schema = page.db_schema
+    elif page.kind == "row" and page.parent_id is not None:
+        parent = await session.get(Page, page.parent_id)
+        detail.db_schema = parent.db_schema if parent else None
     return detail
 
 
@@ -98,28 +100,34 @@ async def get_page(page_id: uuid.UUID, user: User = Depends(current_user), sessi
 async def update_page(
     page_id: uuid.UUID, body: PageUpdate, user: User = Depends(current_user), session: AsyncSession = Depends(get_session)
 ):
-    page = await _live_page(session, page_id)
-    fields = body.model_dump(exclude_unset=True)
-    for key, value in fields.items():
+    page = await pagesvc.live_page(session, page_id)
+    level = await require(session, user, page_id, "edit")
+    for key, value in body.model_dump(exclude_unset=True).items():
         setattr(page, key, value)
     page.updated_by = user.id
     page.updated_at = datetime.now(UTC)
     await session.commit()
-    return page
+    return pagesvc.page_out(page, level=level)
 
 
 @router.post("/pages/{page_id}/move", response_model=PageOut)
 async def move_page(
     page_id: uuid.UUID, body: PageMove, user: User = Depends(current_user), session: AsyncSession = Depends(get_session)
 ):
-    page = await _live_page(session, page_id)
+    page = await pagesvc.live_page(session, page_id)
+    if page.kind == "row":
+        raise HTTPException(400, "数据库记录不能移动到页面树中")
+    level = await require(session, user, page_id, "edit")
     if body.parent_id is not None:
-        await _live_page(session, body.parent_id)
-        if body.parent_id in await _descendant_ids(session, page_id):
+        parent = await pagesvc.live_page(session, body.parent_id)
+        if parent.kind != "doc":
+            raise HTTPException(400, "只能移动到普通页面下")
+        await require(session, user, body.parent_id, "edit")
+        if body.parent_id in await pagesvc.descendant_ids(session, page_id):
             raise HTTPException(400, "不能把页面移动到它自己或它的子页面下")
 
     if body.before_id is not None:
-        before = await _live_page(session, body.before_id)
+        before = await pagesvc.live_page(session, body.before_id)
         if before.parent_id != body.parent_id:
             raise HTTPException(400, "before_id 必须是目标位置下的同级页面")
         parent_cond = Page.parent_id.is_(None) if body.parent_id is None else Page.parent_id == body.parent_id
@@ -131,21 +139,22 @@ async def move_page(
         prev = prev if prev is not None else before.position - 1
         position = (prev + before.position) / 2
     else:
-        position = await _next_position(session, body.parent_id)
+        position = await pagesvc.next_position(session, body.parent_id)
 
     page.parent_id = body.parent_id
     page.position = position
     page.updated_by = user.id
     page.updated_at = datetime.now(UTC)
     await session.commit()
-    return page
+    return pagesvc.page_out(page, level=level)
 
 
 @router.delete("/pages/{page_id}", status_code=204)
 async def trash_page(page_id: uuid.UUID, user: User = Depends(current_user), session: AsyncSession = Depends(get_session)):
     """移入回收站：页面和全部子页面一起标记删除，可以整体恢复。"""
-    await _live_page(session, page_id)
-    ids = await _descendant_ids(session, page_id)
+    await pagesvc.live_page(session, page_id)
+    await require(session, user, page_id, "edit")
+    ids = await pagesvc.descendant_ids(session, page_id)
     now = datetime.now(UTC)
     await session.execute(
         update(Page).where(Page.id.in_(ids), Page.deleted_at.is_(None)).values(deleted_at=now, updated_by=user.id)
@@ -155,11 +164,12 @@ async def trash_page(page_id: uuid.UUID, user: User = Depends(current_user), ses
 
 
 @router.get("/trash", response_model=list[PageOut])
-async def list_trash(_: User = Depends(current_user), session: AsyncSession = Depends(get_session)):
+async def list_trash(user: User = Depends(current_user), session: AsyncSession = Depends(get_session)):
+    r = await _resolver(session, user)
     rows = await session.execute(
         select(Page).where(Page.deleted_at.is_not(None), Page.trash_root.is_(True)).order_by(Page.deleted_at.desc())
     )
-    return rows.scalars().all()
+    return [pagesvc.page_out(p, r) for p in rows.scalars() if at_least(r.level(p.id), "edit")]
 
 
 async def _trashed_root(session: AsyncSession, page_id: uuid.UUID) -> Page:
@@ -170,47 +180,56 @@ async def _trashed_root(session: AsyncSession, page_id: uuid.UUID) -> Page:
 
 
 @router.post("/pages/{page_id}/restore", response_model=PageOut)
-async def restore_page(page_id: uuid.UUID, _: User = Depends(current_user), session: AsyncSession = Depends(get_session)):
+async def restore_page(page_id: uuid.UUID, user: User = Depends(current_user), session: AsyncSession = Depends(get_session)):
     page = await _trashed_root(session, page_id)
+    level = await require(session, user, page_id, "edit")
+    if page.parent_id is not None:
+        parent = await session.get(Page, page.parent_id)
+        if parent is None or parent.deleted_at is not None:
+            if page.kind == "row":
+                raise HTTPException(400, "所属数据库已被删除，请先恢复数据库")
+            page.parent_id = None  # 原父页面已不在，恢复到顶层
+            page.position = await pagesvc.next_position(session, None)
     deleted_at = page.deleted_at
-    ids = await _descendant_ids(session, page_id)
+    ids = await pagesvc.descendant_ids(session, page_id)
     # 只恢复同一次删除操作中被一起删除的子页面
     await session.execute(
         update(Page).where(Page.id.in_(ids), Page.deleted_at == deleted_at).values(deleted_at=None, trash_root=False)
     )
-    if page.parent_id is not None:
-        parent = await session.get(Page, page.parent_id)
-        if parent is None or parent.deleted_at is not None:
-            page.parent_id = None  # 原父页面已不在，恢复到顶层
-            page.position = await _next_position(session, None)
     await session.commit()
     await session.refresh(page)
-    return page
+    return pagesvc.page_out(page, level=level)
 
 
 @router.delete("/pages/{page_id}/permanent", status_code=204)
 async def delete_permanently(page_id: uuid.UUID, user: User = Depends(current_user), session: AsyncSession = Depends(get_session)):
     page = await _trashed_root(session, page_id)
-    if user.role != "admin" and page.created_by != user.id:
-        raise HTTPException(403, "只有创建者或管理员可以彻底删除")
+    level = await require(session, user, page_id, "edit")
+    if level != "full" and page.created_by != user.id:
+        raise HTTPException(403, "只有创建者或拥有「完全控制」权限的人可以彻底删除")
     await session.execute(delete(Page).where(Page.id == page_id))  # 子页面通过外键级联删除
     await session.commit()
 
 
+# ------------------------------------------------------------------ 收藏
+
+
 @router.get("/favorites", response_model=list[PageOut])
 async def list_favorites(user: User = Depends(current_user), session: AsyncSession = Depends(get_session)):
+    r = await _resolver(session, user)
     rows = await session.execute(
         select(Page)
         .join(Favorite, Favorite.page_id == Page.id)
         .where(Favorite.user_id == user.id, Page.deleted_at.is_(None))
         .order_by(Favorite.created_at)
     )
-    return rows.scalars().all()
+    return [pagesvc.page_out(p, r) for p in rows.scalars() if at_least(r.level(p.id), "view")]
 
 
 @router.put("/pages/{page_id}/favorite", status_code=204)
 async def add_favorite(page_id: uuid.UUID, user: User = Depends(current_user), session: AsyncSession = Depends(get_session)):
-    await _live_page(session, page_id)
+    await pagesvc.live_page(session, page_id)
+    await require(session, user, page_id, "view")
     if await session.get(Favorite, (user.id, page_id)) is None:
         session.add(Favorite(user_id=user.id, page_id=page_id))
         await session.commit()
@@ -220,6 +239,85 @@ async def add_favorite(page_id: uuid.UUID, user: User = Depends(current_user), s
 async def remove_favorite(page_id: uuid.UUID, user: User = Depends(current_user), session: AsyncSession = Depends(get_session)):
     await session.execute(delete(Favorite).where(Favorite.user_id == user.id, Favorite.page_id == page_id))
     await session.commit()
+
+
+# ------------------------------------------------------------------ 共享与权限
+
+
+async def _named_entries(session: AsyncSession, entries: list[PagePermission]) -> list[PermissionEntry]:
+    user_ids = [e.subject_id for e in entries if e.subject_type == "user"]
+    group_ids = [e.subject_id for e in entries if e.subject_type == "group"]
+    users = {u.id: u.name for u in (await session.execute(select(User).where(User.id.in_(user_ids)))).scalars()} if user_ids else {}
+    groups = {g.id: g.name for g in (await session.execute(select(Group).where(Group.id.in_(group_ids)))).scalars()} if group_ids else {}
+    out = []
+    for e in sorted(entries, key=lambda e: (e.subject_type != "everyone", e.subject_type, -LEVELS[e.level])):
+        if e.subject_type == "everyone":
+            name = "全体成员"
+        else:
+            name = (users if e.subject_type == "user" else groups).get(e.subject_id, "（已删除）")
+        out.append(PermissionEntry(subject_type=e.subject_type, subject_id=e.subject_id, level=e.level, name=name))
+    return out
+
+
+async def _entries_of(session: AsyncSession, page_id: uuid.UUID) -> list[PagePermission]:
+    return list((await session.execute(select(PagePermission).where(PagePermission.page_id == page_id))).scalars())
+
+
+@router.get("/pages/{page_id}/sharing", response_model=SharingOut)
+async def get_sharing(page_id: uuid.UUID, user: User = Depends(current_user), session: AsyncSession = Depends(get_session)):
+    page = await pagesvc.live_page(session, page_id)
+    level = await require(session, user, page_id, "view")
+    if page.share_mode == "custom":
+        entries = await _named_entries(session, await _entries_of(session, page_id))
+        return SharingOut(mode="custom", entries=entries, default_level=default_level(), my_level=level)
+    src = await source_page(session, page_id)
+    if src is None:
+        entries = [PermissionEntry(subject_type="everyone", level=default_level(), name="全体成员")]
+        return SharingOut(mode="inherit", entries=entries, default_level=default_level(), my_level=level)
+    src_page = await session.get(Page, src)
+    entries = await _named_entries(session, await _entries_of(session, src))
+    return SharingOut(
+        mode="inherit", entries=entries, inherited_from=pagesvc.page_out(src_page), default_level=default_level(), my_level=level
+    )
+
+
+@router.put("/pages/{page_id}/sharing", response_model=SharingOut)
+async def set_sharing(
+    page_id: uuid.UUID, body: SharingIn, user: User = Depends(current_user), session: AsyncSession = Depends(get_session)
+):
+    page = await pagesvc.live_page(session, page_id)
+    if page.kind == "row":
+        raise HTTPException(400, "数据库记录沿用所属数据库的权限")
+    await require(session, user, page_id, "full")
+    old = await _entries_of(session, page_id)
+    old_users = {e.subject_id for e in old if e.subject_type == "user"}
+    await session.execute(delete(PagePermission).where(PagePermission.page_id == page_id))
+    page.share_mode = body.mode
+    added: dict[tuple, PermissionEntry] = {}
+    if body.mode == "custom":
+        for e in body.entries:
+            sid = None if e.subject_type == "everyone" else e.subject_id
+            if e.subject_type != "everyone" and sid is None:
+                raise HTTPException(400, "缺少授权对象")
+            key = (e.subject_type, sid)
+            if key not in added or LEVELS[e.level] > LEVELS[added[key].level]:
+                added[key] = e
+        if user.role != "admin":
+            # 防止把自己锁在外面：设置者始终保留「完全控制」
+            added[("user", user.id)] = PermissionEntry(subject_type="user", subject_id=user.id, level="full")
+        for (stype, sid), e in added.items():
+            if stype == "user" and await session.get(User, sid) is None:
+                raise HTTPException(400, "授权的成员不存在")
+            if stype == "group" and await session.get(Group, sid) is None:
+                raise HTTPException(400, "授权的团队不存在")
+            session.add(PagePermission(page_id=page_id, subject_type=stype, subject_id=sid, level=e.level))
+            if stype == "user" and sid != user.id and sid not in old_users:
+                session.add(Notification(user_id=sid, type="share", page_id=page_id, actor_id=user.id, body=e.level))
+    await session.commit()
+    return await get_sharing(page_id, user, session)
+
+
+# ------------------------------------------------------------------ 搜索
 
 
 def _snippet(content: str, q: str, width: int = 60) -> str:
@@ -233,18 +331,23 @@ def _snippet(content: str, q: str, width: int = 60) -> str:
 @router.get("/search", response_model=list[SearchHit])
 async def search(
     q: str = Query(min_length=1, max_length=200),
-    _: User = Depends(current_user),
+    user: User = Depends(current_user),
     session: AsyncSession = Depends(get_session),
 ):
+    r = await _resolver(session, user)
     pattern = "%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
     rows = await session.execute(
         select(Page, PageContent.text)
         .join(PageContent, PageContent.page_id == Page.id, isouter=True)
         .where(Page.deleted_at.is_(None), or_(Page.title.ilike(pattern), PageContent.text.ilike(pattern)))
         .order_by(Page.updated_at.desc())
-        .limit(30)
+        .limit(200)
     )
-    return [
-        SearchHit(id=p.id, title=p.title, icon=p.icon, snippet=_snippet(body or "", q), updated_at=p.updated_at)
-        for p, body in rows.all()
-    ]
+    hits = []
+    for p, body in rows.all():
+        if not at_least(r.level(p.id), "view"):
+            continue
+        hits.append(SearchHit(id=p.id, title=p.title, icon=p.icon, snippet=_snippet(body or "", q), updated_at=p.updated_at))
+        if len(hits) >= 30:
+            break
+    return hits

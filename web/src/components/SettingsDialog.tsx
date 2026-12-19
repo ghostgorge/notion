@@ -1,10 +1,10 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { api, type User } from '../lib/api'
+import { api, type Group, type User } from '../lib/api'
 import { useAuth } from '../lib/auth'
 import { colorFor, initials, relativeTime } from '../lib/util'
 import Modal from './Modal'
 
-type Tab = 'account' | 'members'
+type Tab = 'account' | 'members' | 'groups'
 
 export default function SettingsDialog({ onClose }: { onClose: () => void }) {
   const { user } = useAuth()
@@ -18,8 +18,11 @@ export default function SettingsDialog({ onClose }: { onClose: () => void }) {
         <button className={tab === 'members' ? 'active' : ''} onClick={() => setTab('members')}>
           成员{user?.role === 'admin' ? '管理' : ''}
         </button>
+        <button className={tab === 'groups' ? 'active' : ''} onClick={() => setTab('groups')}>
+          团队
+        </button>
       </div>
-      {tab === 'account' ? <AccountTab /> : <MembersTab />}
+      {tab === 'account' ? <AccountTab /> : tab === 'members' ? <MembersTab /> : <GroupsTab />}
     </Modal>
   )
 }
@@ -173,6 +176,116 @@ function MembersTab() {
               </>
             ) : (
               <span className="muted small">{u.role === 'admin' ? '管理员' : '成员'}</span>
+            )}
+          </div>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+function GroupsTab() {
+  const { user: me } = useAuth()
+  const isAdmin = me?.role === 'admin'
+  const [groups, setGroups] = useState<Group[]>([])
+  const [users, setUsers] = useState<User[]>([])
+  const [edit, setEdit] = useState<{ id?: string; name: string; description: string; member_ids: string[] } | null>(null)
+  const [error, setError] = useState('')
+
+  const load = () => api.groups().then(setGroups)
+  useEffect(() => {
+    load()
+    api.users().then(setUsers)
+  }, [])
+
+  const save = async (e: FormEvent) => {
+    e.preventDefault()
+    if (!edit) return
+    setError('')
+    try {
+      const body = { name: edit.name, description: edit.description, member_ids: edit.member_ids }
+      if (edit.id) await api.updateGroup(edit.id, body)
+      else await api.createGroup(body)
+      setEdit(null)
+      load()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '保存失败')
+    }
+  }
+
+  const remove = async (g: Group) => {
+    if (!confirm(`删除团队「${g.name}」？授予该团队的页面权限也会一并移除。`)) return
+    await api.deleteGroup(g.id)
+    load()
+  }
+
+  const name = (id: string) => users.find((u) => u.id === id)?.name ?? '（已删除）'
+
+  return (
+    <div>
+      <div className="members-toolbar">
+        <span className="muted">团队用于批量授予页面权限{isAdmin ? '' : '（由管理员维护）'}</span>
+        {isAdmin && !edit && (
+          <button className="btn primary small" onClick={() => setEdit({ name: '', description: '', member_ids: [] })}>
+            ＋ 新建团队
+          </button>
+        )}
+      </div>
+      {edit && (
+        <form className="form group-form" onSubmit={save}>
+          <label>
+            名称
+            <input required maxLength={100} value={edit.name} onChange={(e) => setEdit({ ...edit, name: e.target.value })} />
+          </label>
+          <label>
+            说明
+            <input maxLength={500} value={edit.description} onChange={(e) => setEdit({ ...edit, description: e.target.value })} />
+          </label>
+          <div className="group-members">
+            {users.filter((u) => u.is_active).map((u) => (
+              <label key={u.id} className="prop-toggle">
+                <input
+                  type="checkbox"
+                  checked={edit.member_ids.includes(u.id)}
+                  onChange={(e) =>
+                    setEdit({ ...edit, member_ids: e.target.checked ? [...edit.member_ids, u.id] : edit.member_ids.filter((x) => x !== u.id) })
+                  }
+                />
+                {u.name} <span className="muted small">{u.email}</span>
+              </label>
+            ))}
+          </div>
+          {error && <div className="form-error">{error}</div>}
+          <div className="form-actions">
+            <button type="button" className="btn" onClick={() => setEdit(null)}>
+              取消
+            </button>
+            <button className="btn primary">保存</button>
+          </div>
+        </form>
+      )}
+      <div className="list">
+        {groups.length === 0 && <div className="muted empty">还没有团队</div>}
+        {groups.map((g) => (
+          <div key={g.id} className="list-row">
+            <span className="avatar" style={{ background: colorFor(g.id) }}>
+              组
+            </span>
+            <span className="grow">
+              <div>
+                {g.name} <span className="muted small">{g.member_ids.length} 人</span>
+              </div>
+              <div className="muted small clamp">{g.description || g.member_ids.map(name).join('、') || '暂无成员'}</div>
+            </span>
+            {isAdmin && (
+              <>
+                <button className="btn small" onClick={() => setEdit({ id: g.id, name: g.name, description: g.description, member_ids: g.member_ids })}>
+                  编辑
+                </button>
+                <button className="btn small danger" onClick={() => remove(g)}>
+                  删除
+                </button>
+              </>
             )}
           </div>
         ))}

@@ -10,12 +10,19 @@
   * 队列积压超过上限的客户端会被断开（它会自动重连并重新同步），保护服务端内存。
   * 文档更新不回发给发送者；在线状态（光标）消息会回发，y-websocket 客户端依赖它判断连接是否存活。
   * 修改过的文档每 COLLAB_FLUSH_INTERVAL 秒写回 PostgreSQL，同时更新抽取的纯文本（搜索、AI 用）。
+  * 只有「可查看 / 可评论」权限的连接为只读：服务端忽略它发来的文档修改。
+  * 编辑过程中每 SNAPSHOT_INTERVAL 秒、以及所有人离开时自动保存一个历史版本。
+  * 内部接口 POST /internal/pages/<id>/flush|replace|append 供接口服务调用（HMAC 令牌校验），
+    用于导出前取得最新内容、恢复历史版本、开放接口写入内容；改动会实时推送给正在编辑的人。
 
 启动：uvicorn app.collab:app --host 0.0.0.0 --port 8001 --workers 1
 """
 
 import asyncio
+import hmac
+import json
 import logging
+import time
 import uuid
 from datetime import UTC, datetime
 from urllib.parse import parse_qs
@@ -35,10 +42,14 @@ from pycrdt import (
 from sqlalchemy import update
 from sqlalchemy.dialects.postgresql import insert
 
+from .collab_client import internal_token
 from .config import get_settings
+from .content import write_json
 from .db import SessionLocal, engine
 from .models import Page, PageContent, User
+from .permissions import at_least, page_level, subject_for
 from .security import COOKIE_NAME, decode_token
+from .versions import snapshot
 from .ydoc_utils import doc_from_state, extract_text
 
 log = logging.getLogger("weimian.collab")
@@ -46,6 +57,7 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name
 
 MAX_QUEUE = 2000  # 单个连接允许积压的消息数
 BATCH = 256  # 发送协程一次最多取出的消息数
+SNAPSHOT_INTERVAL = 600  # 编辑过程中自动保存历史版本的间隔（秒）
 _SYNC = YMessageType.SYNC
 _AWARENESS = YMessageType.AWARENESS
 _QUERY_AWARENESS = 3
@@ -83,14 +95,21 @@ async def save_state(page_id: uuid.UUID, doc: Doc) -> None:
         await session.commit()
 
 
+async def save_snapshot(page_id: uuid.UUID, doc: Doc, user_id: uuid.UUID | None) -> None:
+    async with SessionLocal() as session:
+        await snapshot(session, page_id, doc.get_update(), kind="auto", user_id=user_id)
+        await session.commit()
+
+
 # ---------------------------------------------------------------- 连接与房间
 
 
 class Connection:
     """一个 WebSocket 连接。push() 只入队，真正的发送由 writer() 协程完成。"""
 
-    def __init__(self, user_id: uuid.UUID | None = None):
+    def __init__(self, user_id: uuid.UUID | None = None, readonly: bool = False):
         self.user_id = user_id
+        self.readonly = readonly
         self.queue: asyncio.Queue[bytes | None] = asyncio.Queue()
         self.closed = False
         self.awareness_ids: set[int] = set()
@@ -159,6 +178,10 @@ class Room:
         self.awareness.observe(self._on_awareness)
         self.conns: set[Connection] = set()
         self.dirty = False
+        # 历史版本：自上次保存版本以来是否有修改、最后修改人
+        self.unsnapshotted = False
+        self.last_snapshot = time.monotonic()
+        self.last_editor: uuid.UUID | None = None
 
     def _on_awareness(self, topic: str, changes) -> None:
         if topic != "update":
@@ -201,10 +224,14 @@ class Room:
                     conn.push(reply)
                 return
             # SYNC_STEP2 或 SYNC_UPDATE：载荷都是一个 Yjs 更新
+            if conn.readonly:
+                return  # 只读连接：忽略修改
             data = read_message(message[2:])
             self.doc.apply_update(data)
             if len(data) > 2:  # 空更新（b"\x00\x00"）无需广播
                 self.dirty = True
+                self.unsnapshotted = True
+                self.last_editor = conn.user_id
                 self.broadcast(create_update_message(data), exclude=conn)
         elif kind == _AWARENESS:
             self.awareness.apply_awareness_update(read_message(message[1:]), conn)
@@ -212,6 +239,16 @@ class Room:
         elif kind == _QUERY_AWARENESS:
             states = list(self.awareness.states.keys())
             conn.push(create_awareness_message(self.awareness.encode_awareness_update(states)))
+
+
+    def apply_local(self, nodes: list[dict], replace: bool) -> None:
+        """服务端改写内容（恢复版本、开放接口写入），把产生的增量推送给所有在线的人。"""
+        before = self.doc.get_state()
+        write_json(self.doc, nodes, replace=replace)
+        diff = self.doc.get_update(before)
+        self.dirty = True
+        self.unsnapshotted = True
+        self.broadcast(create_update_message(diff))
 
 
 class RoomManager:
@@ -235,6 +272,7 @@ class RoomManager:
             if room.conns:
                 return
             await self.flush(room)
+            await self.snapshot(room)
             if not room.conns and self.rooms.get(room.page_id) is room:
                 del self.rooms[room.page_id]
                 self._locks.pop(room.page_id, None)
@@ -249,8 +287,38 @@ class RoomManager:
             room.dirty = True  # 下一轮重试
             log.exception("保存页面 %s 失败", room.page_id)
 
+    async def snapshot(self, room: Room) -> None:
+        if not room.unsnapshotted:
+            return
+        room.unsnapshotted = False
+        room.last_snapshot = time.monotonic()
+        try:
+            await save_snapshot(room.page_id, room.doc, room.last_editor)
+        except Exception:
+            log.exception("保存页面 %s 的历史版本失败", room.page_id)
+
     async def flush_all(self) -> None:
+        now = time.monotonic()
         for room in list(self.rooms.values()):
+            await self.flush(room)
+            if room.unsnapshotted and now - room.last_snapshot >= SNAPSHOT_INTERVAL:
+                await self.snapshot(room)
+
+    async def write(self, page_id: uuid.UUID, nodes: list[dict], replace: bool) -> None:
+        """改写页面内容：房间在内存中则实时推送，否则直接改数据库。"""
+        async with self._lock(page_id):
+            room = self.rooms.get(page_id)
+            if room is None:
+                doc = doc_from_state(await load_state(page_id))
+                write_json(doc, nodes, replace=replace)
+                await save_state(page_id, doc)
+                return
+        room.apply_local(nodes, replace)
+        await self.flush(room)
+
+    async def flush_page(self, page_id: uuid.UUID) -> None:
+        room = self.rooms.get(page_id)
+        if room is not None:
             await self.flush(room)
 
     @property
@@ -279,8 +347,8 @@ def _token_from_scope(scope: dict) -> str | None:
     return None
 
 
-async def authorize(scope: dict) -> uuid.UUID | None:
-    """校验登录令牌与页面；通过时返回用户 ID。"""
+async def authorize(scope: dict) -> tuple[uuid.UUID, str] | None:
+    """校验登录令牌、页面与权限；通过时返回 (用户 ID, 权限级别)。"""
     token = _token_from_scope(scope)
     user_id = decode_token(token) if token else None
     page_id = page_id_from_path(scope.get("path", ""))
@@ -289,9 +357,26 @@ async def authorize(scope: dict) -> uuid.UUID | None:
     async with SessionLocal() as session:
         user = await session.get(User, user_id)
         page = await session.get(Page, page_id)
-        if user and user.is_active and page and page.deleted_at is None:
-            return user_id
-    return None
+        if not (user and user.is_active and page and page.deleted_at is None):
+            return None
+        level = await page_level(session, await subject_for(session, user), page_id)
+        if not at_least(level, "view"):
+            return None
+        return user_id, level
+
+
+async def _read_body(receive) -> bytes:
+    body = b""
+    while True:
+        message = await receive()
+        body += message.get("body", b"")
+        if not message.get("more_body"):
+            return body
+
+
+async def _respond(send, status: int, payload: dict) -> None:
+    await send({"type": "http.response.start", "status": status, "headers": [(b"content-type", b"application/json")]})
+    await send({"type": "http.response.body", "body": json.dumps(payload).encode()})
 
 
 class CollabApp:
@@ -309,14 +394,15 @@ class CollabApp:
         message = await receive()
         if message["type"] != "websocket.connect":
             return
-        user_id = await authorize(scope)
-        if user_id is None:
+        auth = await authorize(scope)
+        if auth is None:
             await send({"type": "websocket.close", "code": 4401})
             return
+        user_id, level = auth
         await send({"type": "websocket.accept"})
 
         room = await self.manager.acquire(page_id_from_path(scope["path"]))
-        conn = Connection(user_id)
+        conn = Connection(user_id, readonly=not at_least(level, "edit"))
         writer = asyncio.create_task(conn.writer(send))
         room.join(conn)
         try:
@@ -336,13 +422,50 @@ class CollabApp:
             writer.cancel()
             await self.manager.release(room)
 
+    async def internal(self, scope, receive, send) -> None:
+        """内部接口：POST /internal/pages/<page_id>/<flush|replace|append>。"""
+        headers = dict(scope.get("headers", []))
+        token = headers.get(b"x-internal-token", b"").decode()
+        if not hmac.compare_digest(token, internal_token()):
+            await _respond(send, 403, {"error": "forbidden"})
+            return
+        parts = scope["path"].strip("/").split("/")
+        if scope.get("method") != "POST" or len(parts) != 4 or parts[1] != "pages":
+            await _respond(send, 404, {"error": "not found"})
+            return
+        try:
+            page_id = uuid.UUID(parts[2])
+        except ValueError:
+            await _respond(send, 400, {"error": "bad page id"})
+            return
+        action = parts[3]
+        body = await _read_body(receive)
+        try:
+            if action == "flush":
+                await self.manager.flush_page(page_id)
+            elif action in ("replace", "append"):
+                nodes = json.loads(body or b"{}").get("nodes") or []
+                await self.manager.write(page_id, nodes, replace=action == "replace")
+            else:
+                await _respond(send, 404, {"error": "unknown action"})
+                return
+        except Exception as exc:  # noqa: BLE001
+            log.exception("内部接口 %s 失败", action)
+            await _respond(send, 500, {"error": str(exc)})
+            return
+        await _respond(send, 200, {"ok": True})
+
     async def __call__(self, scope, receive, send):
         if scope["type"] == "websocket":
             await self.serve(scope, receive, send)
         elif scope["type"] == "http":
-            body = f'{{"status":"ok","rooms":{len(self.manager.rooms)},"connections":{self.manager.connections},"queued":{self.manager.queued}}}'
-            await send({"type": "http.response.start", "status": 200, "headers": [(b"content-type", b"application/json")]})
-            await send({"type": "http.response.body", "body": body.encode()})
+            if scope.get("path", "").startswith("/internal/"):
+                await self.internal(scope, receive, send)
+                return
+            await _respond(send, 200, {
+                "status": "ok", "rooms": len(self.manager.rooms),
+                "connections": self.manager.connections, "queued": self.manager.queued,
+            })
         elif scope["type"] == "lifespan":
             while True:
                 message = await receive()
@@ -354,6 +477,8 @@ class CollabApp:
                     if self._flusher:
                         self._flusher.cancel()
                     await self.manager.flush_all()
+                    for room in list(self.manager.rooms.values()):
+                        await self.manager.snapshot(room)
                     await engine.dispose()
                     log.info("协同服务已停止，所有文档已保存")
                     await send({"type": "lifespan.shutdown.complete"})
