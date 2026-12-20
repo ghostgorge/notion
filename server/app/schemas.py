@@ -17,28 +17,39 @@ class UserOut(ORM):
     created_at: datetime
     last_login_at: datetime | None = None
     auth_source: str = "local"
+    mfa_enabled: bool = Field(default=False, validation_alias="totp_enabled")
+
+
+class MeOut(UserOut):
+    # 需要立即处理的安全要求：组织要求启用双因素但尚未启用；密码已过期
+    mfa_setup_required: bool = False
+    password_expired: bool = False
+    # 修改密码后旧令牌失效，这里返回新令牌
+    token: str | None = None
 
 
 class LoginIn(BaseModel):
     email: str
     password: str
+    otp: str | None = Field(default=None, max_length=32)  # 动态验证码或恢复码
 
 
 class LoginOut(BaseModel):
-    token: str
-    user: UserOut
+    token: str | None = None
+    user: UserOut | None = None
+    mfa_required: bool = False
 
 
 class MeUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=100)
     old_password: str | None = None
-    new_password: str | None = Field(default=None, min_length=8, max_length=128)
+    new_password: str | None = Field(default=None, min_length=1, max_length=128)
 
 
 class UserCreate(BaseModel):
     email: str = Field(min_length=3, max_length=255)
     name: str = Field(min_length=1, max_length=100)
-    password: str = Field(min_length=8, max_length=128)
+    password: str = Field(min_length=1, max_length=128)
     role: str = Field(default="member", pattern="^(admin|member)$")
 
 
@@ -46,7 +57,7 @@ class UserUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=100)
     role: str | None = Field(default=None, pattern="^(admin|member)$")
     is_active: bool | None = None
-    password: str | None = Field(default=None, min_length=8, max_length=128)
+    password: str | None = Field(default=None, min_length=1, max_length=128)
 
 
 class PageOut(ORM):

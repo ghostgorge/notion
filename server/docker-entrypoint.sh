@@ -5,6 +5,9 @@ case "$1" in
   api)
     # 数据库迁移（幂等），多副本同时执行也安全：Alembic 在事务中加锁
     alembic upgrade head
+    # 多进程模式下 Prometheus 指标写入共享目录，抓取时合并；每次启动清空旧数据
+    export PROMETHEUS_MULTIPROC_DIR="${PROMETHEUS_MULTIPROC_DIR:-/tmp/weimian-metrics}"
+    rm -rf "$PROMETHEUS_MULTIPROC_DIR" && mkdir -p "$PROMETHEUS_MULTIPROC_DIR"
     exec uvicorn app.main:app --host 0.0.0.0 --port 8000 \
       --workers "${API_WORKERS:-4}" --proxy-headers --forwarded-allow-ips '*' \
       --timeout-keep-alive 30 --no-server-header

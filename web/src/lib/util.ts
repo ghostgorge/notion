@@ -28,3 +28,23 @@ export function formatSize(bytes: number): string {
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`
 }
+
+/** 复制文本到剪贴板；浏览器拒绝（非 HTTPS、未授权）时退回到选区复制，不抛出异常。 */
+export function copyText(text: string): void {
+  const fallback = () => {
+    const ta = document.createElement('textarea')
+    ta.value = text
+    ta.style.position = 'fixed'
+    ta.style.opacity = '0'
+    document.body.appendChild(ta)
+    ta.select()
+    try {
+      document.execCommand('copy')
+    } catch {
+      /* 忽略 */
+    }
+    ta.remove()
+  }
+  if (navigator.clipboard?.writeText) navigator.clipboard.writeText(text).catch(fallback)
+  else fallback()
+}

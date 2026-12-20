@@ -2,6 +2,7 @@ import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import App from './App'
 import { tokenStore } from './lib/api'
+import 'katex/dist/katex.min.css'
 import './styles.css'
 
 // 单点登录回调：/sso#token=...&next=/p/xxx（在路由初始化之前处理）

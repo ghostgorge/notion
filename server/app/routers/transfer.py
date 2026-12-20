@@ -14,7 +14,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.concurrency import run_in_threadpool
 
-from .. import audit, pagesvc
+from .. import audit, links, pagesvc
 from ..config import get_settings
 from ..content import (
     data_uri,
@@ -253,6 +253,7 @@ async def import_file(
                 nodes = nodes[1:]
         page = await pagesvc.new_page(session, user, parent_id=parent_id, title=title, private=private)
         await _store_inline_images(session, user, page.id, nodes)
+        await links.resolve_wikilinks(session, await Resolver.load(session, await subject_for(session, user)), nodes)
         from ..content import json_to_doc
         from ..models import PageContent
         from ..ydoc_utils import extract_text
@@ -261,6 +262,7 @@ async def import_file(
         doc = json_to_doc(nodes)
         content.ydoc = doc.get_update()
         content.text = extract_text(doc)
+        await links.sync_doc(session, page.id, doc)
     await session.commit()
     await session.refresh(page)
     return pagesvc.page_out(page, await Resolver.load(session, await subject_for(session, user)))

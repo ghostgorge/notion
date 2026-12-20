@@ -12,6 +12,7 @@
 """
 
 import base64
+import contextvars
 import html as htmllib
 import io
 import re
@@ -28,6 +29,10 @@ Node = dict[str, Any]
 _BLOCK_CONTAINERS = {"blockquote", "listItem", "taskItem", "tableCell", "tableHeader"}
 _LISTS = {"bulletList": "listItem", "orderedList": "listItem", "taskList": "taskItem"}
 _MARK_ORDER = ["link", "bold", "italic", "underline", "strike", "code", "highlight"]
+# 内联节点：文字、换行，以及第五阶段的页面链接 [[ ]]、#标签、行内公式
+_ATOMS = {"pageLink", "tag", "mathInline"}
+INLINE_TYPES = {"text", "hardBreak"} | _ATOMS
+_UUID = r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
 
 
 # ============================================================ Yjs ⇄ JSON
@@ -141,7 +146,7 @@ def _wrap_inline(content: list[Node]) -> list[Node]:
     out: list[Node] = []
     buf: list[Node] = []
     for c in content:
-        if c.get("type") in ("text", "hardBreak"):
+        if c.get("type") in INLINE_TYPES:
             buf.append(c)
         else:
             if buf:
@@ -201,17 +206,42 @@ def normalize(nodes: list[Node]) -> list[Node]:
             if t == "heading":
                 level = int((n.get("attrs") or {}).get("level", 1))
                 node["attrs"] = {"level": min(max(level, 1), 6)}
-            inline = [c for c in content if c.get("type") in ("text", "hardBreak")]
+            inline = [_clean_atom(c) for c in content if c.get("type") in INLINE_TYPES]
+            inline = [c for c in inline if c is not None]
             if inline:
                 node["content"] = inline
             else:
                 node.pop("content", None)
             out.append(node)
-            # 段落里的图片提出来作为独立块
-            out.extend(c for c in content if c.get("type") == "image")
+            # 段落里的图片、公式块提出来作为独立块
+            out.extend(c for c in content if c.get("type") in ("image", "mathBlock"))
+        elif t == "mathBlock":
+            out.append({"type": "mathBlock", "attrs": {"latex": str((n.get("attrs") or {}).get("latex") or "")}})
         else:
             out.append(n)
     return out
+
+
+def _clean_atom(c: Node) -> Node | None:
+    """规范内联节点的属性；无法识别的返回 None。"""
+    t = c.get("type")
+    if t not in _ATOMS:
+        return c
+    a = c.get("attrs") or {}
+    if t == "pageLink":
+        pid = a.get("id")
+        title = str(a.get("title") or "")
+        if pid and not re.fullmatch(_UUID, str(pid)):
+            pid = None
+        if not pid and not title:
+            return None
+        return {"type": "pageLink", "attrs": {"id": str(pid) if pid else None, "title": title[:500]}}
+    if t == "tag":
+        from .ydoc_utils import normalize_tag
+
+        name = normalize_tag(str(a.get("name") or ""))
+        return {"type": "tag", "attrs": {"name": name}} if name else None
+    return {"type": "mathInline", "attrs": {"latex": str(a.get("latex") or "")}}
 
 
 # ============================================================ HTML → JSON
@@ -230,6 +260,9 @@ class _HTMLToJSON(HTMLParser):
         self.mark_tags: list[str] = []
         self.pre = 0
         self.skip = 0
+        # 页面链接 / 标签 / 公式等原子节点：其内部文字已体现在属性中，解析时跳过
+        self.atom_tag: str | None = None
+        self.atom_depth = 0
 
     @property
     def cur(self) -> Node:
@@ -251,6 +284,25 @@ class _HTMLToJSON(HTMLParser):
             self.skip += 1
             return
         if self.skip:
+            return
+        if self.atom_tag:
+            if tag == self.atom_tag:
+                self.atom_depth += 1
+            return
+        dt = a.get("data-type")
+        if dt in _ATOMS and tag in ("span", "a"):
+            if dt == "pageLink":
+                node = {"type": "pageLink", "attrs": {"id": a.get("data-id") or None, "title": a.get("data-title") or ""}}
+            elif dt == "tag":
+                node = {"type": "tag", "attrs": {"name": a.get("data-name") or ""}}
+            else:
+                node = {"type": "mathInline", "attrs": {"latex": a.get("data-latex") or ""}}
+            self.cur.setdefault("content", []).append(node)
+            self.atom_tag, self.atom_depth = tag, 1
+            return
+        if dt == "mathBlock" and tag == "div":
+            self.cur.setdefault("content", []).append({"type": "mathBlock", "attrs": {"latex": a.get("data-latex") or ""}})
+            self.atom_tag, self.atom_depth = tag, 1
             return
         if tag == "p" or tag == "div" and self.cur["type"] in ("doc", "blockquote", "listItem", "taskItem", "tableCell", "tableHeader"):
             if tag == "p" or not any(k in a for k in ("data-type",)):
@@ -312,6 +364,12 @@ class _HTMLToJSON(HTMLParser):
             return
         if self.skip:
             return
+        if self.atom_tag:
+            if tag == self.atom_tag:
+                self.atom_depth -= 1
+                if self.atom_depth == 0:
+                    self.atom_tag = None
+            return
         mapping = {
             "p": {"paragraph"}, "div": {"paragraph"}, "ul": {"bulletList", "taskList"}, "ol": {"orderedList"},
             "li": {"listItem", "taskItem"}, "blockquote": {"blockquote"}, "pre": {"codeBlock"}, "table": {"table"},
@@ -340,7 +398,7 @@ class _HTMLToJSON(HTMLParser):
         self.cur.setdefault("content", []).append(node)
 
     def handle_data(self, data):
-        if self.skip:
+        if self.skip or self.atom_tag:
             return
         if not self.pre:
             data = re.sub(r"\s+", " ", data)
@@ -356,10 +414,11 @@ def _trim_paragraph_space(nodes: list[Node]) -> None:
         if not content:
             continue
         if n["type"] in ("paragraph", "heading"):
-            texts = [c for c in content if c.get("type") == "text"]
-            if texts:
-                texts[0]["text"] = texts[0]["text"].lstrip()
-                texts[-1]["text"] = texts[-1]["text"].rstrip()
+            # 只去掉段首、段尾文字的空白；夹在链接、标签等内联节点之间的空格要保留
+            if content[0].get("type") == "text":
+                content[0]["text"] = content[0]["text"].lstrip()
+            if content[-1].get("type") == "text":
+                content[-1]["text"] = content[-1]["text"].rstrip()
             n["content"] = [c for c in content if c.get("type") != "text" or c.get("text")]
             if not n["content"]:
                 del n["content"]
@@ -401,10 +460,93 @@ def _convert_markdown_tasks(nodes: list[Node]) -> None:
                 _convert_markdown_tasks([c])
 
 
+_FENCE = re.compile(r"^\s*(```+|~~~+)")
+_CODE_SPAN = re.compile(r"(`+)(.+?)\1")
+_MD_PAGE_LINK = re.compile(r"\[([^\]\n]+)\]\((?:https?://[^)\s]*?)?/p/(" + _UUID + r")\)")
+_WIKILINK = re.compile(r"(?<!!)\[\[([^\[\]|#\n]+)(?:#[^\[\]|\n]*)?(?:\|([^\[\]\n]+))?\]\]")
+_INLINE_MATH = re.compile(r"(?<![\\$])\$(?![\s$])([^$\n]+?)(?<![\s\\])\$(?![\d$])")
+_TAG = re.compile(r"(?:(?<=^)|(?<=[\s(（，。、；：,;]))#([\w\u4e00-\u9fff][\w\u4e00-\u9fff/-]*)")
+
+
+def _attr(v: str) -> str:
+    return htmllib.escape(v, quote=True)
+
+
+def _md_inline_pre(text: str) -> str:
+    """Markdown 行内扩展语法 → 占位 HTML：[[页面]]、[文字](/p/id)、$公式$、#标签。"""
+    text = text.replace("\\$", "&#36;")
+    text = _MD_PAGE_LINK.sub(lambda m: f'<span data-type="pageLink" data-id="{m.group(2)}" data-title="{_attr(m.group(1))}"></span>', text)
+    text = _WIKILINK.sub(lambda m: f'<span data-type="pageLink" data-title="{_attr(m.group(1).strip())}"></span>', text)
+    text = _INLINE_MATH.sub(lambda m: f'<span data-type="mathInline" data-latex="{_attr(m.group(1))}"></span>', text)
+
+    def tag(m: re.Match) -> str:
+        name = m.group(1)
+        if name.isdigit():  # 「#1」这类编号不是标签
+            return m.group(0)
+        return f'<span data-type="tag" data-name="{_attr(name)}"></span>'
+
+    return _TAG.sub(tag, text)
+
+
+def _md_line_pre(line: str) -> str:
+    # 跳过行内代码
+    out, pos = [], 0
+    for m in _CODE_SPAN.finditer(line):
+        out.append(_md_inline_pre(line[pos:m.start()]))
+        out.append(m.group(0))
+        pos = m.end()
+    out.append(_md_inline_pre(line[pos:]))
+    return "".join(out)
+
+
+def _md_preprocess(md: str) -> str:
+    lines: list[str] = []
+    fence: str | None = None
+    math: list[str] | None = None
+
+    def math_block(latex: str) -> None:
+        lines.extend(["", f'<div data-type="mathBlock" data-latex="{_attr(latex.strip())}"></div>', ""])
+
+    for line in md.splitlines():
+        stripped = line.strip()
+        if math is not None:
+            if stripped.endswith("$$"):
+                if stripped != "$$":
+                    math.append(stripped[:-2])
+                math_block("\n".join(math))
+                math = None
+            else:
+                math.append(line)
+            continue
+        m = _FENCE.match(line)
+        if m:
+            if fence is None:
+                fence = m.group(1)[:3]
+            elif m.group(1).startswith(fence):
+                fence = None
+            lines.append(line)
+            continue
+        if fence is not None:
+            lines.append(line)
+            continue
+        if stripped.startswith("$$"):
+            rest = stripped[2:]
+            if len(rest) >= 2 and rest.endswith("$$"):
+                math_block(rest[:-2])
+            else:
+                math = [rest] if rest else []
+            continue
+        lines.append(_md_line_pre(line))
+    if math is not None:  # 没有闭合的公式块按原文保留
+        lines.append("$$")
+        lines.extend(math)
+    return "\n".join(lines)
+
+
 def markdown_to_json(md: str) -> list[Node]:
     import markdown
 
-    html = markdown.markdown(md, extensions=["extra", "sane_lists"])
+    html = markdown.markdown(_md_preprocess(md), extensions=["extra", "sane_lists"])
     return html_to_json(html)
 
 
@@ -437,11 +579,31 @@ def safe_url(url: str, allow_data_image: bool = False) -> str:
     return url if _SAFE_URL.match(url) else "#"
 
 
+_LINK_BASE: contextvars.ContextVar[str] = contextvars.ContextVar("link_base", default="")
+
+
+def _atom_html(c: Node) -> str:
+    a = c.get("attrs") or {}
+    if c["type"] == "pageLink":
+        title = a.get("title") or "无标题"
+        if not a.get("id"):
+            return f'<span data-type="pageLink" data-title="{_esc(title)}">{_esc(title)}</span>'
+        return (f'<a href="{_esc(_LINK_BASE.get())}/p/{_esc(a["id"])}" data-type="pageLink" data-id="{_esc(a["id"])}" '
+                f'data-title="{_esc(title)}">{_esc(title)}</a>')
+    if c["type"] == "tag":
+        return f'<span data-type="tag" data-name="{_esc(a.get("name") or "")}" class="tag">#{_esc(a.get("name") or "")}</span>'
+    latex = a.get("latex") or ""
+    return f'<span data-type="mathInline" data-latex="{_esc(latex)}" class="math">{_esc(latex)}</span>'
+
+
 def _inline_html(content: list[Node]) -> str:
     out = []
     for c in content:
         if c["type"] == "hardBreak":
             out.append("<br>")
+            continue
+        if c["type"] in _ATOMS:
+            out.append(_atom_html(c))
             continue
         if c["type"] != "text":
             continue
@@ -459,7 +621,14 @@ def _inline_html(content: list[Node]) -> str:
     return "".join(out)
 
 
-def json_to_html(nodes: list[Node], image_resolver=None) -> str:
+def json_to_html(nodes: list[Node], image_resolver=None, link_base: str | None = None) -> str:
+    """link_base：页面链接的地址前缀（导出独立文件时传入系统对外地址）。"""
+    if link_base is not None:
+        token = _LINK_BASE.set(link_base.rstrip("/"))
+        try:
+            return json_to_html(nodes, image_resolver)
+        finally:
+            _LINK_BASE.reset(token)
     out = []
     for n in nodes:
         t = n["type"]
@@ -490,6 +659,9 @@ def json_to_html(nodes: list[Node], image_resolver=None) -> str:
             out.append(f"<pre><code{cls}>{_esc(''.join(c.get('text', '') for c in content))}</code></pre>")
         elif t == "horizontalRule":
             out.append("<hr>")
+        elif t == "mathBlock":
+            latex = attrs.get("latex") or ""
+            out.append(f'<div data-type="mathBlock" data-latex="{_esc(latex)}" class="math-block">{_esc(latex)}</div>')
         elif t == "image":
             src = attrs.get("src", "")
             if image_resolver:
@@ -511,7 +683,8 @@ body{max-width:820px;margin:40px auto;padding:0 24px;font-family:-apple-system,'
 h1,h2,h3{line-height:1.3}table{border-collapse:collapse;width:100%}th,td{border:1px solid #ddd;padding:6px 10px;text-align:left}
 th{background:#f6f6f8}pre{background:#f6f6f8;padding:12px 16px;border-radius:6px;overflow:auto}code{font-family:Consolas,Menlo,monospace}
 blockquote{border-left:3px solid #333;margin:0;padding:2px 14px;color:#555}img{max-width:100%}ul[data-type=taskList]{list-style:none;padding-left:4px}
-mark{background:#fff3a3}
+mark{background:#fff3a3}.tag{color:#4b4fc4;background:#eef0ff;border-radius:4px;padding:0 4px}
+.math,.math-block{font-family:'Cambria Math','Times New Roman',serif}.math-block{display:block;text-align:center;margin:12px 0}
 """
 
 
@@ -525,11 +698,33 @@ def html_document(title: str, body: str) -> str:
 # ============================================================ JSON → Markdown
 
 
+# Markdown 导出选项：wiki 为 {页面 id: 笔记名} 时页面链接输出为 [[笔记名]]（Obsidian 兼容），否则为 [标题](/p/id)
+_MD_WIKI: contextvars.ContextVar[dict | None] = contextvars.ContextVar("md_wiki", default=None)
+
+
+def _atom_md(c: Node) -> str:
+    a = c.get("attrs") or {}
+    if c["type"] == "pageLink":
+        title = (a.get("title") or "无标题").replace("]", "\\]")
+        wiki = _MD_WIKI.get()
+        pid = a.get("id")
+        if wiki is not None and pid in wiki:
+            return f"[[{wiki[pid]}]]"
+        # 导出范围以外（或普通 Markdown 导出）的页面：指回位面的链接
+        return f"[{title}]({_LINK_BASE.get()}/p/{pid})" if pid else f"[[{title}]]"
+    if c["type"] == "tag":
+        return f"#{a.get('name') or ''}"
+    return f"${a.get('latex') or ''}$"
+
+
 def _inline_md(content: list[Node]) -> str:
     out = []
     for c in content:
         if c["type"] == "hardBreak":
             out.append("  \n")
+            continue
+        if c["type"] in _ATOMS:
+            out.append(_atom_md(c))
             continue
         if c["type"] != "text":
             continue
@@ -538,7 +733,8 @@ def _inline_md(content: list[Node]) -> str:
         if "code" in marks:
             s = f"`{s}`"
         else:
-            s = re.sub(r"([\\`*_\[\]])", r"\\\1", s)
+            s = re.sub(r"([\\`*_\[\]$])", r"\\\1", s)
+            s = re.sub(r"(^|(?<=\s))#(?=[\w\u4e00-\u9fff])", r"\\#", s)
             if "bold" in marks:
                 s = f"**{s}**"
             if "italic" in marks:
@@ -585,6 +781,8 @@ def _md_blocks(nodes: list[Node], indent: str = "") -> list[str]:
             blocks.append(f"{indent}```{attrs.get('language') or ''}\n{code}\n{indent}```")
         elif t == "horizontalRule":
             blocks.append(indent + "---")
+        elif t == "mathBlock":
+            blocks.append(f"{indent}$$\n{attrs.get('latex') or ''}\n{indent}$$")
         elif t == "image":
             blocks.append(f"{indent}![{attrs.get('alt') or ''}]({attrs.get('src', '')})")
         elif t == "table":
@@ -604,8 +802,14 @@ def _md_blocks(nodes: list[Node], indent: str = "") -> list[str]:
     return blocks
 
 
-def json_to_markdown(nodes: list[Node]) -> str:
-    return "\n\n".join(_md_blocks(nodes)).strip() + "\n"
+def json_to_markdown(nodes: list[Node], wiki: dict | None = None, link_base: str = "") -> str:
+    t1 = _MD_WIKI.set(wiki)
+    t2 = _LINK_BASE.set(link_base.rstrip("/"))
+    try:
+        return "\n\n".join(_md_blocks(nodes)).strip() + "\n"
+    finally:
+        _MD_WIKI.reset(t1)
+        _LINK_BASE.reset(t2)
 
 
 # ============================================================ JSON → Word
@@ -627,6 +831,19 @@ def json_to_docx(title: str, nodes: list[Node], image_loader=None) -> bytes:
         for c in content:
             if c["type"] == "hardBreak":
                 par.add_run().add_break()
+                continue
+            if c["type"] in _ATOMS:
+                a = c.get("attrs") or {}
+                if c["type"] == "pageLink":
+                    r = par.add_run(a.get("title") or "无标题")
+                    r.underline = True
+                    r.font.color.rgb = RGBColor(0x3B, 0x3F, 0xB6)
+                elif c["type"] == "tag":
+                    r = par.add_run(f"#{a.get('name') or ''}")
+                    r.font.color.rgb = RGBColor(0x4B, 0x4F, 0xC4)
+                else:
+                    r = par.add_run(a.get("latex") or "")
+                    r.font.name = "Cambria Math"
                 continue
             if c["type"] != "text":
                 continue
@@ -687,6 +904,10 @@ def json_to_docx(title: str, nodes: list[Node], image_loader=None) -> bytes:
                 r.font.size = Pt(9.5)
             elif t == "horizontalRule":
                 target.add_paragraph("—" * 20)
+            elif t == "mathBlock":
+                p = target.add_paragraph()
+                r = p.add_run(attrs.get("latex") or "")
+                r.font.name = "Cambria Math"
             elif t == "image":
                 data = image_loader(attrs.get("src", "")) if image_loader else None
                 if data and container is None:

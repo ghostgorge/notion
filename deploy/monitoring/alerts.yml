@@ -1,0 +1,70 @@
+groups:
+  - name: weimian
+    rules:
+      - alert: 服务不可用
+        expr: up{job=~"weimian-.*|postgres"} == 0
+        for: 2m
+        labels: { severity: critical }
+        annotations:
+          summary: "{{ $labels.job }} 无法访问"
+          description: "Prometheus 已 2 分钟无法采集 {{ $labels.instance }}，请检查容器状态（docker compose ps）。"
+
+      - alert: 数据库不可用
+        expr: weimian_database_up == 0 or pg_up == 0
+        for: 1m
+        labels: { severity: critical }
+        annotations:
+          summary: "PostgreSQL 不可用"
+
+      - alert: 接口错误率过高
+        expr: |
+          sum(rate(weimian_http_requests_total{status=~"5.."}[5m]))
+            / clamp_min(sum(rate(weimian_http_requests_total[5m])), 1) > 0.02
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "接口 5xx 错误率超过 2%"
+          description: "查看 docker compose logs api 定位异常。"
+
+      - alert: 接口响应变慢
+        expr: |
+          histogram_quantile(0.95, sum by (le) (rate(weimian_http_request_duration_seconds_bucket{route!~".*/ai/.*|.*/assistant/.*|.*/import.*|.*/export.*"}[5m]))) > 1.5
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "95% 请求耗时超过 1.5 秒"
+
+      - alert: 后台任务积压
+        expr: weimian_job_queue_lag_seconds > 900
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "后台任务排队超过 15 分钟"
+          description: "附件解析、语义索引或自动化处理变慢，可增加 worker 副本：docker compose up -d --scale worker=3"
+
+      - alert: 后台任务失败增多
+        expr: sum(increase(weimian_jobs_total{result="error"}[30m])) > 20
+        labels: { severity: warning }
+        annotations:
+          summary: "30 分钟内后台任务失败超过 20 次"
+
+      - alert: 协同连接接近上限
+        expr: weimian_collab_connections > 400
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "协同编辑连接数超过 400"
+
+      - alert: 协同消息堆积
+        expr: weimian_collab_queued_messages > 5000
+        for: 2m
+        labels: { severity: warning }
+        annotations:
+          summary: "协同服务待发送消息堆积，可能有客户端网络异常或服务过载"
+
+      - alert: 数据库连接数过高
+        expr: sum(pg_stat_activity_count) / max(pg_settings_max_connections) > 0.8
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "PostgreSQL 连接数超过上限的 80%"

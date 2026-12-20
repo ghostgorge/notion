@@ -15,10 +15,11 @@
 | [产品手册](docs/产品手册.md) | 产品定位、功能全景、典型场景、系统架构，以及每项功能的实现原理 |
 | [使用手册](docs/使用手册.md) | 日常使用、管理员操作、部署与运维、开放接口与集成 |
 | [改进建议](docs/改进建议.md) | 当前版本的不足与后续规划（按优先级） |
+| [商业化路线图](docs/商业化路线图.md) | 对标 Confluence / Notion 企业版 / 飞书 / 语雀 / 钉钉的采购评审清单、差距、版本与定价建议、交付服务 |
 
 ## 当前进度
 
-四个阶段均已完成。
+六个阶段均已完成。
 
 | 阶段 | 内容 | 状态 |
 |---|---|---|
@@ -26,6 +27,8 @@
 | 第二阶段 | 数据库与多视图（表格/看板/日历/画廊/列表）、页面级权限与团队、评论与通知、历史版本、模板、导入导出 | ✅ 已完成 |
 | 第三阶段 | 多模态解析（OCR / 语音转文字）、自动化规则、API / Webhook、LDAP / SSO、审计日志 | ✅ 已完成 |
 | 第四阶段 | 内网大模型应用（知识问答、写作助手）、语义检索 | ✅ 已完成 |
+| 第五阶段 | 借鉴 Typora / Obsidian：双向链接与反向链接、标签、关系图谱、每日笔记、命令面板、数学公式与 Mermaid、源码模式、大纲、专注 / 打字机模式、深色主题、Markdown 库（zip）导入导出 | ✅ 已完成 |
+| 第六阶段 | 商业化基础：登录锁定、密码策略、双因素认证、会话吊销、安全响应头、防泄密水印、对外分享链接、授权许可与座席、管理后台概览、Prometheus / Grafana 监控告警、JSON 日志、时间点恢复、搜索索引、CI | ✅ 已完成 |
 
 ### 第一阶段功能
 
@@ -124,6 +127,73 @@
 | ![知识问答](docs/images/ask.png) | ![写作助手](docs/images/ai-writer.png) |
 
 ![语义检索](docs/images/search-semantic.png)
+
+### 第五阶段功能
+
+参考两款口碑很好的 Markdown 写作工具，**只借鉴理念，界面与交互按位面自身风格实现**，并补上企业场景必需的权限与协同：
+
+| 借鉴来源 | 好在哪里 | 位面的做法 |
+|---|---|---|
+| Obsidian：双向链接 | 笔记之间互相引用，形成网状知识 | 输入 `[[` 搜索并链接页面；链接存的是页面 ID，**改名后自动显示新标题**；保存时服务端抽取链接关系入库 |
+| Obsidian：反向链接 / 未链接提及 | 不用手动维护「相关文档」 | 页面底部列出「哪些页面链接到这里」及上下文；另列出「提到了本页标题但还没链接」的页面 |
+| Obsidian：标签 | 跨目录的轻量分类 | 输入 `#名称` 加空格即成标签，支持 `#项目/研发` 层级；标签页按树形浏览；搜索框输入 `#报销` 直接按标签筛选 |
+| Obsidian：关系图谱 | 一眼看出知识结构与孤岛 | 全局图谱与以当前页为中心的局部图谱（1～3 层），可显示标签节点、隐藏孤立页面、筛选、缩放拖动 |
+| Obsidian：每日笔记 / 命令面板 | 低门槛的记录习惯；键盘完成一切 | 「今日笔记」（Alt + D）在私人「每日笔记」目录下按日期建页；命令面板（Ctrl + Shift + P）可搜索执行 30 多个命令 |
+| Obsidian：Markdown 文件夹即知识库 | 数据可携带、不被锁定 | 任意页面（含子页面、数据库、附件）一键导出为 Markdown 库 zip（带 frontmatter、`[[链接]]`、附件目录），可直接用 Obsidian 等工具打开；也能把这种 zip 导回位面，还原目录、链接、标签和图片 |
+| Typora：所见即所得 + 源码随时可见 | 既不用看符号，又不失去对格式的掌控 | 「源码模式」（Ctrl + /）整页以 Markdown 查看编辑；粘贴 Markdown 文本自动转成格式（与导入共用同一套解析规则） |
+| Typora：公式与图表 | 技术文档常用 | `$…$` 行内公式、`$$` 公式块（KaTeX 渲染，带实时预览的编辑框）；代码块可选语言，选「Mermaid 图表」实时渲染流程图、时序图、甘特图 |
+| Typora：大纲、字数、专注与打字机模式 | 长文写作的沉浸感 | 右侧大纲随滚动高亮当前章节；右下角字数与阅读时间；专注模式（F8）隐藏侧栏并淡化其他段落；打字机模式（F9）让当前行保持在屏幕中部 |
+| Typora：主题 | 长时间阅读舒适 | 浅色 / 深色 / 跟随系统，正文宽度、字体（黑体 / 宋体）、字号可调，保存在本机 |
+
+企业化补充：反向链接、图谱、标签、链接候选、悬停预览**全部按当前用户的权限过滤**，看不到的页面不会以任何形式出现；所有能力都基于实时协同文档，多人同时编辑时链接与标签同样实时同步。
+
+| 双向链接、标签、公式与 Mermaid | 反向链接 |
+|---|---|
+| ![编辑器](docs/images/p5-editor.png) | ![反向链接](docs/images/p5-backlinks.png) |
+
+| 关系图谱 | 标签 |
+|---|---|
+| ![关系图谱](docs/images/p5-graph.png) | ![标签](docs/images/p5-tags.png) |
+
+| 命令面板 | 源码模式 |
+|---|---|
+| ![命令面板](docs/images/p5-palette.png) | ![源码模式](docs/images/p5-source.png) |
+
+| 悬停预览 | 深色主题 |
+|---|---|
+| ![悬停预览](docs/images/p5-hover-preview.png) | ![深色主题](docs/images/p5-dark.png) |
+
+### 第六阶段功能
+
+对照企业采购时的安全、合规、运维与授权评审项补齐商业化基础（完整对照见[商业化路线图](docs/商业化路线图.md)）：
+
+| 方面 | 能力 |
+|---|---|
+| 登录安全 | 按账号、来源 IP 分别计数的失败锁定（伪造 `X-Forwarded-For` 无法绕过）；可配置的密码策略与有效期；TOTP 双因素认证（兼容企业微信 / 钉钉 / 飞书动态口令及常见验证器），一次性恢复码；组织可要求管理员或全员启用 |
+| 会话管理 | 令牌版本机制：修改密码、「退出所有设备」、管理员强制下线、重置双因素后旧令牌立即失效，已打开的协同连接 30 秒内断开 |
+| 防泄密 | 管理员开启后全站平铺访问者水印（姓名 / 邮箱 / 日期，模板可配）；严格的内容安全策略（CSP）、HSTS 等安全响应头 |
+| 对外分享 | 只读链接，可设有效期、访问密码、是否含子页面、是否允许下载；范围外链接不泄露；访问计数与审计；组织可关闭、限制有效期、强制密码，管理员集中撤销 |
+| 授权与座席 | Ed25519 离线验签的授权许可（客户、版本、座席、到期），新建 / 启用 / 单点登录开通时检查座席，到期提醒；厂商签发命令行 `python -m app.license` |
+| 管理后台 | 概览（账号与座席、7 天活跃、双因素覆盖、锁定账号、内容与存储、对外分享、任务队列、14 天活跃趋势）、安全与合规、授权；成员「强制下线 / 重置双因素 / 解除锁定」 |
+| 可观测 | 接口、协同、后台任务的 Prometheus 指标；`docker-compose.monitoring.yml` 一键启动 Prometheus + Grafana + PostgreSQL 导出器，自带看板与 9 条告警规则；`LOG_FORMAT=json` |
+| 数据保护 | `docker-compose.pitr.yml` WAL 持续归档 + `pitr-basebackup.sh` / `pitr-restore.sh`，可恢复到任意时刻 |
+| 性能与工程 | `pg_trgm` 三元组索引覆盖全部关键词搜索；GitHub Actions：后端测试、迁移往返、前端构建、镜像构建、Nginx 配置检查 |
+
+| 双因素认证 | 两步登录 |
+|---|---|
+| ![双因素认证](docs/images/p6-mfa-setup.png) | ![两步登录](docs/images/p6-login-otp.png) |
+
+| 管理后台概览 | 安全与合规 |
+|---|---|
+| ![概览](docs/images/p6-admin-overview.png) | ![安全与合规](docs/images/p6-admin-compliance.png) |
+
+| 对外分享 | 外部访问者看到的页面（带水印） |
+|---|---|
+| ![对外分享](docs/images/p6-share-dialog.png) | ![外部页面](docs/images/p6-share-public.png) |
+
+| 监控看板（Grafana） | 组织要求启用双因素 |
+|---|---|
+| ![监控](docs/images/p6-grafana.png) | ![强制双因素](docs/images/p6-mfa-required.png) |
 
 ## 架构
 
@@ -235,6 +305,15 @@ tar xzf weimian-1.0.0.tar.gz && cd weimian-1.0.0
 | `WEBHOOK_ALLOWED_PREFIXES` | — | 只允许推送到这些地址前缀（逗号分隔） |
 | `AUDIT_RETENTION_DAYS` | 365 | 审计日志保留天数 |
 | `APT_MIRROR` | — | 构建 worker 镜像时使用的内网 Ubuntu 镜像源 |
+| `PASSWORD_MIN_LENGTH` / `PASSWORD_MIN_CLASSES` / `PASSWORD_MAX_AGE_DAYS` | 8 / 2 / 0 | 密码最小长度、至少包含的字符类别数（小写 / 大写 / 数字 / 符号）、有效期天数（0 不限） |
+| `LOGIN_MAX_FAILURES` / `LOGIN_IP_MAX_FAILURES` / `LOGIN_WINDOW_MINUTES` / `LOGIN_LOCK_MINUTES` | 5 / 30 / 15 / 15 | 登录失败锁定：同一账号、同一来源 IP 在窗口期内的失败次数上限与锁定时长 |
+| `LICENSE_PUBLIC_KEY` / `LICENSE_FILE` | — | 授权验签公钥（PEM）、授权文件路径（也可在管理后台上传） |
+| `LICENSE_ENFORCE` / `UNLICENSED_SEATS` | false / 10 | 是否强制座席限制；未导入授权时允许的启用账号数 |
+| `LOG_FORMAT` | text | `json` 时输出结构化日志 |
+| `METRICS_TOKEN` | — | 设置后 `/metrics` 需要 Bearer 令牌 |
+| `WORKER_METRICS_PORT` | 9101 | 后台任务进程的指标端口（0 关闭） |
+| `GRAFANA_PASSWORD` | — | 启用监控时 Grafana 的 admin 密码 |
+| `PITR_DIR` / `ARCHIVE_TIMEOUT` | ./backups/pitr / 300 | 时间点恢复的归档目录、WAL 强制切换间隔（秒，即最大数据丢失窗口） |
 
 ### 日常运维
 
@@ -245,7 +324,17 @@ docker compose exec api python -m app.cli reset-password --email 某人@corp.loc
 docker compose exec api python -m app.cli create-admin --email admin@corp.local
 docker compose logs -f collab           # 查看协同服务日志
 docker compose exec api python -m app.cli reindex   # 重新建立全部检索索引
+
+# 时间点恢复（需在 COMPOSE_FILE 中加入 docker-compose.pitr.yml）
+./scripts/pitr-basebackup.sh                         # 基础备份，建议每天一次，保留 7 份
+./scripts/pitr-restore.sh "2026-12-20 10:30:00"     # 恢复到指定时刻（当前数据先打包留存）
 ```
+
+**监控**：在 `.env` 设置 `GRAFANA_PASSWORD`，并在 `COMPOSE_FILE` 末尾加上 `:docker-compose.monitoring.yml`，执行 `docker compose up -d`，打开 `http://服务器:3000` 查看「位面 · 运行概况」。Prometheus 只监听本机 `127.0.0.1:9090`；需要邮件 / 企业微信告警时在 `deploy/monitoring/prometheus.yml` 中接入 Alertmanager。
+
+### 升级到第六阶段
+
+常规升级即可（`api` 启动时自动执行迁移 0006：新增安全字段、组织设置、分享链接三张表，并启用 `pg_trgm` 建立搜索索引；数据量大时建索引需要几分钟）。默认行为与之前兼容：密码策略为 8 位且至少两类字符（只对新设置的密码生效）、不强制双因素、不强制座席、对外分享开启。第六阶段起修改密码会让其他设备上的登录失效。
 
 ### 从第三阶段升级到第四阶段
 
@@ -269,7 +358,13 @@ docker compose build                  # 离线安装包可跳过
 
 | 测试 | 结果 |
 |---|---|
+| 第六阶段后端测试（20 项）：账号锁定与管理员解锁、成功登录清零计数、IP 锁定不能被伪造 `X-Forwarded-For` 绕过、密码策略（长度 / 字符类别 / 账号名 / 与原密码相同）、修改密码使其他设备下线、密码过期标记、强制下线与退出所有设备（含协同鉴权与已打开的协同连接）、TOTP（RFC 6238 测试向量）、两步登录与一次性恢复码、错误验证码计入锁定、组织强制双因素与管理员重置、组织设置与水印、授权上传（伪造签名 / 过期 / 座席上限 / 停用后释放座席）、未授权强制座席、授权签发命令行、对外分享（范围内外链接改写、子页面、附件范围、计数、撤销）、分享密码 / 过期 / 组织策略、管理概览、监控指标与安全响应头 | 全部通过（后端合计 111 项） |
+| 第六阶段浏览器端到端测试（`e2e/phase6.mjs`）：首页 CSP 响应头、扫码启用双因素并保存恢复码、两步登录（错误验证码提示）、恢复码登录、退出所有设备后其他会话失效、管理后台概览与授权、开启水印与强制双因素、新成员首次登录被要求启用双因素、管理员强制下线成员、创建带密码的对外分享、外部访问者输密码查看（公式渲染、只读、水印）、撤销后失效、审计日志包含全部安全事件 | 全部通过（HTTPS），第一至第五阶段端到端测试回归通过 |
+| 监控（`docker-compose.monitoring.yml`） | Prometheus 5 个采集目标全部在线，9 条告警规则加载正常，Grafana 看板自动导入 |
+| 时间点恢复演练（`pitr-basebackup.sh` / `pitr-restore.sh`） | 基础备份后新建页面 A，记录时刻 T，再新建页面 B；恢复到 T 后 A 保留、B 不存在，数据库切换到新时间线，全部服务恢复正常 |
 | 后端自动化测试（79 项：账号、页面树、回收站、搜索、文件、AI 接口、协同协议；权限与团队、数据库字段/记录/视图、评论通知、历史版本、模板、导入导出、只读协同连接；附件解析（文本/GB18030、Word、PPT、PDF、图片 OCR、音频转写）、失败重试、自动化（条件、通知、防循环）、API 令牌、正文接口、Webhook 签名/重试/范围/地址白名单、LDAP（含过滤器注入）、OIDC（PKCE、state、域名限制）、审计日志、过期清理；切块、向量索引的增量更新与清理、混合检索排序、权限过滤、问答引用与流式输出、无资料不调用模型、追问、写作助手各项操作、向量维度校验与服务故障降级） | 全部通过 |
+| 第五阶段后端测试（12 项）：`[[标题]]` 解析与反向链接、未链接提及、权限过滤（反向链接 / 图谱 / 链接解析）、层级标签与 `#` 搜索、全局与局部图谱及标签节点、链接候选、每日笔记幂等与私有、公式 / 标签 Markdown 往返、粘贴转换、Obsidian 风格 zip 导入（frontmatter 标签、别名链接、`![[图片]]`、相对路径、文件夹笔记、隐藏目录与越界路径）、Markdown 库导出与再导入、数据库导出 | 全部通过（后端合计 91 项） |
+| 第五阶段浏览器端到端测试（`e2e/phase5.mjs`）：`[[` 选择页面插入链接、`#` 层级标签、行内公式与公式块、Mermaid 实时预览、悬停预览、大纲与字数、智能粘贴 Markdown、源码模式修改、点击链接跳转并查看反向链接、点击未创建链接新建页面、标签页、全局与局部图谱、命令面板打开今日笔记、专注模式、深色主题、导出 Markdown 库并经导入对话框再导入 | 全部通过（HTTPS），第一至第四阶段端到端测试回归通过 |
 | 第四阶段浏览器端到端测试（`e2e/phase4.mjs`，使用 `e2e/mock-llm.compose.yml` 模拟模型服务）：语义检索命中不含搜索词的文档、知识问答流式回答与引用跳转、多轮追问、选中文字润色替换、「/AI」续写插入、新内容自动入索引 | 全部通过（HTTPS） |
 | 从第三阶段升级（`upgrade-pgvector.sh`，postgres:16-alpine → pgvector） | 71 个页面、9 个账号全部保留，迁移后自动建立索引，各阶段端到端测试均通过 |
 | 第三阶段浏览器端到端测试（`e2e/phase3.mjs`）：上传 PDF 与图片后自动解析、OCR 文字插入页面、搜索命中附件文字、界面配置自动化并自动填写日期与通知、创建 API 令牌读写正文、Webhook 测试推送与失败记录、审计日志 | 全部通过（HTTPS） |
@@ -307,6 +402,8 @@ BASE_URL=http://localhost ADMIN_EMAIL=... ADMIN_PASSWORD=... node phase3.mjs
 # 第四阶段需要模型服务；没有时可用模拟服务：
 # COMPOSE_FILE=docker-compose.yml:e2e/mock-llm.compose.yml docker compose up -d
 BASE_URL=http://localhost ADMIN_EMAIL=... ADMIN_PASSWORD=... node phase4.mjs
+BASE_URL=http://localhost ADMIN_EMAIL=... ADMIN_PASSWORD=... node phase5.mjs
+BASE_URL=http://localhost ADMIN_EMAIL=... ADMIN_PASSWORD=... node phase6.mjs   # 结束时自动恢复组织设置并关闭管理员双因素
 BASE_URL=http://localhost ADMIN_EMAIL=... ADMIN_PASSWORD=... EDITORS=100 READERS=300 npm run load
 ```
 

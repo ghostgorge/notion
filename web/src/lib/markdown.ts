@@ -9,3 +9,11 @@ export function renderMarkdown(md: string): string {
     ALLOWED_URI_REGEXP: /^(?:https?:|mailto:|\/)/i,
   })
 }
+
+/** 粗略判断一段纯文本是否是 Markdown（用于智能粘贴；普通一句话不转换） */
+export function looksLikeMarkdown(text: string): boolean {
+  if (!text || text.length > 2_000_000) return false
+  const block = /^(#{1,6}\s|\s*[-*+]\s|\s*\d+\.\s|>\s|```|~~~|\|.+\|\s*$|\s*- \[[ xX]\]\s|\$\$\s*$|---\s*$)/m
+  const inline = /\[\[[^\]\n]+\]\]|\*\*[^*\n]+\*\*|\[[^\]\n]+\]\([^)\s]+\)|!\[[^\]\n]*\]\([^)\s]+\)|`[^`\n]+`|(^|\s)#[^\s#\d][^\s#]*|\$[^$\s][^$\n]*\$/
+  return block.test(text) || inline.test(text)
+}

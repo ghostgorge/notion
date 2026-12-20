@@ -1,0 +1,51 @@
+# 监控：Prometheus（指标采集与告警规则）+ Grafana（仪表盘）+ PostgreSQL 指标导出
+#
+# 启用：在 .env 的 COMPOSE_FILE 末尾加上 :docker-compose.monitoring.yml，然后 docker compose up -d
+#   Grafana   http://服务器:3000   （账号 admin，密码为 .env 中的 GRAFANA_PASSWORD）
+#   Prometheus 只绑定在本机 127.0.0.1:9090，需要时通过 SSH 端口转发访问
+# 若设置了 METRICS_TOKEN，请同时把它写入 deploy/monitoring/metrics_token 文件（一行，不要提交到代码仓库）
+services:
+  prometheus:
+    image: ${PROMETHEUS_IMAGE:-prom/prometheus:v3.5.0}
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=${PROMETHEUS_RETENTION:-30d}
+    volumes:
+      - ./deploy/monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./deploy/monitoring/alerts.yml:/etc/prometheus/alerts.yml:ro
+      - prometheus:/prometheus
+    ports:
+      - "127.0.0.1:${PROMETHEUS_PORT:-9090}:9090"
+    depends_on: [api, collab, worker]
+
+  postgres-exporter:
+    image: ${POSTGRES_EXPORTER_IMAGE:-prometheuscommunity/postgres-exporter:v0.17.1}
+    restart: unless-stopped
+    environment:
+      DATA_SOURCE_NAME: postgresql://${POSTGRES_USER:-weimian}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-weimian}?sslmode=disable
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  grafana:
+    image: ${GRAFANA_IMAGE:-grafana/grafana:12.1.1}
+    restart: unless-stopped
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:?请在 .env 中设置 GRAFANA_PASSWORD}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_DEFAULT_LOCALE: zh-Hans
+    volumes:
+      - ./deploy/monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./deploy/monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana:/var/lib/grafana
+    ports:
+      - "${GRAFANA_PORT:-3000}:3000"
+    depends_on: [prometheus]
+
+volumes:
+  prometheus:
+  grafana:

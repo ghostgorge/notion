@@ -12,6 +12,7 @@ RUN npm run build
 
 FROM nginx:1.28-alpine
 COPY nginx.conf /etc/nginx/templates/default.conf.template
+COPY nginx/ /etc/nginx/snippets/
 COPY --from=build /src/dist /usr/share/nginx/html
 ENV MAX_UPLOAD_MB=200
 EXPOSE 80

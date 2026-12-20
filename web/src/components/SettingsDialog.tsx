@@ -4,17 +4,23 @@ import { useAuth } from '../lib/auth'
 import { colorFor, initials, relativeTime } from '../lib/util'
 import Modal from './Modal'
 import { AuditTab, TokensTab, WebhooksTab } from './AdminTabs'
+import { ComplianceTab, LicenseTab, OverviewTab } from './AdminConsole'
+import { MfaSection, PasswordForm, SessionsSection } from './Security'
 
-type Tab = 'account' | 'members' | 'groups' | 'tokens' | 'webhooks' | 'audit'
+type Tab = 'account' | 'security' | 'members' | 'groups' | 'tokens' | 'overview' | 'compliance' | 'license' | 'webhooks' | 'audit'
 
-export default function SettingsDialog({ onClose }: { onClose: () => void }) {
+export default function SettingsDialog({ onClose, initialTab = 'account' }: { onClose: () => void; initialTab?: Tab }) {
   const { user } = useAuth()
-  const [tab, setTab] = useState<Tab>('account')
+  const [tab, setTab] = useState<Tab>(initialTab)
+  const isAdmin = user?.role === 'admin'
   return (
-    <Modal title="设置" onClose={onClose} width={860}>
+    <Modal title="设置" onClose={onClose} width={900}>
       <div className="tabs">
         <button className={tab === 'account' ? 'active' : ''} onClick={() => setTab('account')}>
           我的账号
+        </button>
+        <button className={tab === 'security' ? 'active' : ''} onClick={() => setTab('security')}>
+          登录安全
         </button>
         <button className={tab === 'members' ? 'active' : ''} onClick={() => setTab('members')}>
           成员{user?.role === 'admin' ? '管理' : ''}
@@ -25,8 +31,18 @@ export default function SettingsDialog({ onClose }: { onClose: () => void }) {
         <button className={tab === 'tokens' ? 'active' : ''} onClick={() => setTab('tokens')}>
           API 令牌
         </button>
-        {user?.role === 'admin' && (
+        {isAdmin && (
           <>
+            <span className="tabs-sep" />
+            <button className={tab === 'overview' ? 'active' : ''} onClick={() => setTab('overview')}>
+              概览
+            </button>
+            <button className={tab === 'compliance' ? 'active' : ''} onClick={() => setTab('compliance')}>
+              安全与合规
+            </button>
+            <button className={tab === 'license' ? 'active' : ''} onClick={() => setTab('license')}>
+              授权
+            </button>
             <button className={tab === 'webhooks' ? 'active' : ''} onClick={() => setTab('webhooks')}>
               Webhook
             </button>
@@ -37,6 +53,10 @@ export default function SettingsDialog({ onClose }: { onClose: () => void }) {
         )}
       </div>
       {tab === 'account' && <AccountTab />}
+      {tab === 'security' && <SecurityTab />}
+      {tab === 'overview' && <OverviewTab />}
+      {tab === 'compliance' && <ComplianceTab />}
+      {tab === 'license' && <LicenseTab />}
       {tab === 'members' && <MembersTab />}
       {tab === 'groups' && <GroupsTab />}
       {tab === 'tokens' && <TokensTab />}
@@ -46,27 +66,38 @@ export default function SettingsDialog({ onClose }: { onClose: () => void }) {
   )
 }
 
+function SecurityTab() {
+  const { user } = useAuth()
+  const local = !user!.auth_source || user!.auth_source === 'local'
+  return (
+    <div className="security-tab">
+      <h3 className="panel-title">双因素认证</h3>
+      <MfaSection />
+      <h3 className="panel-title">修改密码</h3>
+      {local ? (
+        <PasswordForm />
+      ) : (
+        <p className="muted small">
+          你使用{user!.auth_source === 'ldap' ? '企业域账号（LDAP）' : '统一身份认证（单点登录）'}登录，密码请在企业身份系统中修改。
+        </p>
+      )}
+      <h3 className="panel-title">登录设备</h3>
+      <SessionsSection />
+    </div>
+  )
+}
+
 function AccountTab() {
   const { user, setUser } = useAuth()
   const [name, setName] = useState(user!.name)
-  const [oldPw, setOldPw] = useState('')
-  const [newPw, setNewPw] = useState('')
   const [msg, setMsg] = useState('')
 
   const save = async (e: FormEvent) => {
     e.preventDefault()
     setMsg('')
     try {
-      const body: Record<string, string> = {}
-      if (name !== user!.name) body.name = name
-      if (newPw) {
-        body.old_password = oldPw
-        body.new_password = newPw
-      }
-      const updated = await api.updateMe(body)
+      const updated = await api.updateMe({ name })
       setUser(updated)
-      setOldPw('')
-      setNewPw('')
       setMsg('已保存')
     } catch (err) {
       setMsg(err instanceof Error ? err.message : '保存失败')
@@ -83,23 +114,9 @@ function AccountTab() {
         显示名称
         <input value={name} onChange={(e) => setName(e.target.value)} required maxLength={100} />
       </label>
-      {user!.auth_source && user!.auth_source !== 'local' ? (
-        <p className="muted small">
-          你使用{user!.auth_source === 'ldap' ? '企业域账号（LDAP）' : '统一身份认证（单点登录）'}登录，密码请在企业身份系统中修改。
-        </p>
-      ) : (
-      <fieldset>
-        <legend>修改密码（不修改请留空）</legend>
-        <label>
-          原密码
-          <input type="password" value={oldPw} onChange={(e) => setOldPw(e.target.value)} />
-        </label>
-        <label>
-          新密码（至少 8 位）
-          <input type="password" value={newPw} onChange={(e) => setNewPw(e.target.value)} minLength={8} />
-        </label>
-      </fieldset>
-      )}
+      <p className="muted small">
+        修改密码、双因素认证、退出所有设备请到「登录安全」。
+      </p>
       <div className="form-actions">
         {msg && <span className="muted">{msg}</span>}
         <button className="btn primary">保存</button>
@@ -143,9 +160,26 @@ function MembersTab() {
     }
   }
 
+  const { config } = useAuth()
   const resetPassword = (u: User) => {
-    const pw = prompt(`为 ${u.name} 设置新密码（至少 8 位）：`)
+    const pw = prompt(`为 ${u.name} 设置新密码（${config?.password_policy ?? '至少 8 位'}）：`)
     if (pw) patch(u, { password: pw })
+  }
+
+  const more = async (u: User, action: string) => {
+    const ops: Record<string, [string, () => Promise<void>]> = {
+      revoke: [`让 ${u.name} 在所有设备上立即下线？`, () => api.revokeSessions(u.id)],
+      mfa: [`关闭 ${u.name} 的双因素认证？（用于手机丢失等情况，对方下次登录只需密码）`, () => api.resetMfa(u.id)],
+      unlock: [`解除 ${u.name} 因多次输错密码导致的登录锁定？`, () => api.unlockUser(u.id)],
+    }
+    const op = ops[action]
+    if (!op || !confirm(op[0])) return
+    try {
+      await op[1]()
+      load()
+    } catch (err) {
+      alert(err instanceof Error ? err.message : '操作失败')
+    }
   }
 
   return (
@@ -162,7 +196,7 @@ function MembersTab() {
         <form className="form inline-form" onSubmit={create}>
           <input placeholder="邮箱" type="email" required value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} />
           <input placeholder="姓名" required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
-          <input placeholder="初始密码（≥8 位）" type="password" minLength={8} required value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} />
+          <input placeholder="初始密码" title={config?.password_policy} type="password" required value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} />
           <select value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })}>
             <option value="member">成员</option>
             <option value="admin">管理员</option>
@@ -181,6 +215,7 @@ function MembersTab() {
               <div>
                 {u.name} {u.id === me?.id && <span className="tag">我</span>}
                 {!u.is_active && <span className="tag">已停用</span>}
+                {u.mfa_enabled && <span className="tag ok" title="已启用双因素认证">双因素</span>}
               </div>
               <div className="muted small">
                 {u.email} · {u.last_login_at ? `${relativeTime(u.last_login_at)}登录` : '从未登录'}
@@ -198,6 +233,12 @@ function MembersTab() {
                 <button className={`btn small ${u.is_active ? 'danger' : ''}`} onClick={() => patch(u, { is_active: !u.is_active })}>
                   {u.is_active ? '停用' : '启用'}
                 </button>
+                <select className="more-actions" value="" aria-label="更多操作" onChange={(e) => more(u, e.target.value)}>
+                  <option value="">更多…</option>
+                  <option value="revoke">强制下线</option>
+                  {u.mfa_enabled && <option value="mfa">重置双因素认证</option>}
+                  <option value="unlock">解除登录锁定</option>
+                </select>
               </>
             ) : (
               <span className="muted small">{u.role === 'admin' ? '管理员' : '成员'}</span>

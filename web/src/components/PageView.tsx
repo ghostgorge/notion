@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import type { Editor } from '@tiptap/react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { api, atLeast, download, LEVEL_NAMES, type PageDetail } from '../lib/api'
 import { useAuth } from '../lib/auth'
 import { usePages } from '../lib/pages'
-import { initials, pageTitle, relativeTime } from '../lib/util'
+import { initials, pageTitle, relativeTime, copyText } from '../lib/util'
 import CollabEditor, { type Peer, type SyncStatus } from '../editor/CollabEditor'
 import DatabaseView from '../database/DatabaseView'
 import RowProperties from '../database/RowProperties'
@@ -12,6 +13,13 @@ import CommentsPanel from './CommentsPanel'
 import HistoryDialog from './HistoryDialog'
 import AttachmentsDialog from './AttachmentsDialog'
 import { useUI } from './Layout'
+import BacklinksPanel from './BacklinksPanel'
+import OutlinePanel from './OutlinePanel'
+import StatusBar from './StatusBar'
+import SourceDialog from './SourceDialog'
+import { LocalGraphDialog } from './GraphView'
+import { prefsStore, usePrefs } from '../lib/prefs'
+import { useRegisterCommands, type Command } from '../lib/commands'
 
 const ICONS = ['📄', '📝', '📌', '📅', '📊', '📈', '📁', '📚', '💡', '🎯', '🚀', '✅', '⭐', '🔥', '🧩', '🛠', '🏷', '💬', '📣', '🔒', '🧪', '🗂', '🌐', '🏢']
 
@@ -20,7 +28,10 @@ const STATUS_TEXT: Record<SyncStatus, string> = { connecting: '连接中', conne
 export default function PageView() {
   const { pageId } = useParams<{ pageId: string }>()
   const { user, config } = useAuth()
-  const { byId, patchLocal, refresh, refreshFavorites } = usePages()
+  const { byId, patchLocal, refresh, refreshFavorites, createPage } = usePages()
+  const prefs = usePrefs()
+  const [editor, setEditor] = useState<Editor | null>(null)
+  const onEditor = useCallback((e: Editor | null) => setEditor(e), [])
   const navigate = useNavigate()
   const { open: openUI } = useUI()
   const [detail, setDetail] = useState<PageDetail | null>(null)
@@ -32,7 +43,7 @@ export default function PageView() {
   const [menu, setMenu] = useState(false)
   const [summary, setSummary] = useState<{ loading: boolean; text: string } | null>(null)
   const [params, setParams] = useSearchParams()
-  const [panel, setPanel] = useState<'share' | 'history' | 'files' | null>(null)
+  const [panel, setPanel] = useState<'share' | 'history' | 'files' | 'source' | 'graph' | null>(null)
   const showComments = params.get('comments') === '1'
   const setShowComments = (on: boolean) => {
     const next = new URLSearchParams(params)
@@ -73,6 +84,64 @@ export default function PageView() {
   useEffect(() => {
     if (treeTitle !== undefined && document.activeElement !== titleRef.current) setTitle(treeTitle)
   }, [treeTitle])
+
+  // 点击尚未创建的 [[页面]]：在当前页面旁边（同一父级）创建同名页面
+  const createLinked = useCallback(
+    async (linkTitle: string) => {
+      if (!detail) return null
+      if (!confirm(`页面「${linkTitle}」还不存在，是否创建？`)) return null
+      try {
+        const page = await createPage(detail.parent_id, { title: linkTitle, private: detail.is_private && !detail.parent_id })
+        return page.id
+      } catch (err) {
+        alert(err instanceof Error ? err.message : '创建失败')
+        return null
+      }
+    },
+    [detail, createPage],
+  )
+
+  const pageCommands = useMemo<Command[]>(() => {
+    if (!detail || !pageId) return []
+    const isDoc = detail.kind !== 'database'
+    const list: Command[] = [
+      { id: 'page-graph', group: '本页', title: '局部关系图谱', keywords: 'jbtp graph local', run: () => setPanel('graph') },
+      { id: 'page-share', group: '本页', title: '共享与权限', keywords: 'gx share qx', run: () => setPanel('share') },
+      { id: 'page-vault', group: '本页', title: '导出为 Markdown 库（zip）', keywords: 'dc export obsidian zip vault', run: () => download(`/api/pages/${pageId}/export/vault`) },
+      { id: 'page-link', group: '本页', title: '复制页面链接', keywords: 'fz copy link', run: () => copyText(location.href) },
+      { id: 'page-fav', group: '本页', title: detail.is_favorite ? '取消收藏' : '收藏本页', keywords: 'sc favorite', run: () => document.querySelector<HTMLButtonElement>('.page-bar .fav-btn')?.click() },
+    ]
+    if (isDoc)
+      list.push(
+        { id: 'page-source', group: '本页', title: '源码模式（Markdown）', keywords: 'ymms source markdown md', shortcut: 'Ctrl /', run: () => setPanel('source') },
+        { id: 'page-outline', group: '本页', title: prefs.outline ? '隐藏大纲' : '显示大纲', keywords: 'dg outline toc ml 目录', shortcut: 'Ctrl Shift O', run: () => prefsStore.toggle('outline') },
+        { id: 'page-history', group: '本页', title: '历史版本', keywords: 'ls history bb', run: () => setPanel('history') },
+        { id: 'page-comments', group: '本页', title: '评论', keywords: 'pl comments', run: () => setShowComments(true) },
+        { id: 'page-files', group: '本页', title: '附件与识别结果', keywords: 'fj files', run: () => setPanel('files') },
+        { id: 'page-md', group: '本页', title: '导出 Markdown', keywords: 'dc export md', run: () => download(`/api/pages/${pageId}/export?format=md`) },
+        { id: 'page-docx', group: '本页', title: '导出 Word', keywords: 'dc export docx word', run: () => download(`/api/pages/${pageId}/export?format=docx`) },
+        { id: 'page-print', group: '本页', title: '打印 / 导出 PDF', keywords: 'dy print pdf', run: () => window.print() },
+      )
+    return list
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [detail, pageId, prefs.outline])
+  useRegisterCommands('page', pageCommands)
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const mod = e.ctrlKey || e.metaKey
+      if (!mod || !detail || detail.kind === 'database') return
+      if (!e.shiftKey && e.key === '/') {
+        e.preventDefault()
+        setPanel((p) => (p === 'source' ? p : 'source'))
+      } else if (e.shiftKey && e.key.toLowerCase() === 'o') {
+        e.preventDefault()
+        prefsStore.toggle('outline')
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [detail])
 
   const onStatus = useCallback((s: SyncStatus) => setStatus(s), [])
   const onPeers = useCallback((p: Peer[]) => setPeers(p), [])
@@ -201,7 +270,15 @@ export default function PageView() {
               💬
             </button>
           )}
-          <button className={`icon-btn ${detail.is_favorite ? 'starred' : ''}`} title={detail.is_favorite ? '取消收藏' : '收藏'} onClick={toggleFavorite}>
+          <button className="icon-btn" title="局部关系图谱" onClick={() => setPanel('graph')}>
+            🕸
+          </button>
+          {!isDb && (
+            <button className={`icon-btn ${prefs.outline ? 'on' : ''}`} title="大纲（Ctrl + Shift + O）" onClick={() => prefsStore.toggle('outline')}>
+              ☰
+            </button>
+          )}
+          <button className={`icon-btn fav-btn ${detail.is_favorite ? 'starred' : ''}`} title={detail.is_favorite ? '取消收藏' : '收藏'} onClick={toggleFavorite}>
             {detail.is_favorite ? '★' : '☆'}
           </button>
           <div className="menu-anchor">
@@ -215,6 +292,7 @@ export default function PageView() {
                   <button onClick={() => { setMenu(false); openUI('ask', { parentId: pageId }) }}>💬 就本页及子页面提问</button>
                 )}
                 {!isDb && <button onClick={() => { setMenu(false); setPanel('history') }}>🕘 历史版本</button>}
+                {!isDb && <button onClick={() => { setMenu(false); setPanel('source') }}>{'</>'} 源码模式<kbd>Ctrl /</kbd></button>}
                 {!isDb && (
                   <>
                     <div className="pop-divider" />
@@ -224,6 +302,7 @@ export default function PageView() {
                     <button onClick={() => exportAs('pdf')}>打印 / 导出 PDF</button>
                   </>
                 )}
+                <button onClick={() => { setMenu(false); download(`/api/pages/${pageId}/export/vault`) }}>导出笔记库（Markdown zip）</button>
                 {isDb && (
                   <>
                     <div className="pop-divider" />
@@ -235,7 +314,7 @@ export default function PageView() {
                 {canEdit && !isRow && <button onClick={toggleTemplate}>{detail.is_template ? '取消模板' : '🧩 设为模板'}</button>}
                 <button
                   onClick={() => {
-                    navigator.clipboard?.writeText(location.href)
+                    copyText(location.href)
                     setMenu(false)
                   }}
                 >
@@ -252,7 +331,7 @@ export default function PageView() {
         </div>
       </header>
 
-      <div className={`page-layout ${showComments && !isDb ? 'with-comments' : ''}`}>
+      <div className={`page-layout ${showComments && !isDb ? 'with-comments' : ''} ${prefs.outline && !isDb ? 'with-outline' : ''}`}>
       <div className={`page-body ${isDb ? 'wide' : ''}`}>
         <div className="page-head">
           <div className="menu-anchor">
@@ -333,9 +412,13 @@ export default function PageView() {
             maxUploadMb={config?.max_upload_mb ?? 200}
             onStatus={onStatus}
             onPeers={onPeers}
+            onEditor={onEditor}
+            onCreateLinkedPage={createLinked}
           />
         )}
+        <BacklinksPanel key={`bl-${pageId}`} pageId={pageId} title={title} />
       </div>
+      {prefs.outline && !isDb && <OutlinePanel editor={editor} onClose={() => prefsStore.set({ outline: false })} />}
       {showComments && !isDb && <CommentsPanel pageId={pageId} level={detail.my_level} onClose={() => setShowComments(false)} />}
       </div>
       {panel === 'share' && (
@@ -348,6 +431,9 @@ export default function PageView() {
           }}
         />
       )}
+      {!isDb && prefs.wordCount && <StatusBar editor={editor} />}
+      {panel === 'source' && <SourceDialog pageId={pageId} canEdit={canEdit} onClose={() => setPanel(null)} />}
+      {panel === 'graph' && <LocalGraphDialog pageId={pageId} onClose={() => setPanel(null)} />}
       {panel === 'files' && <AttachmentsDialog pageId={pageId} canEdit={canEdit} onClose={() => setPanel(null)} />}
       {panel === 'history' && (
         <HistoryDialog

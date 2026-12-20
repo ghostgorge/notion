@@ -1,6 +1,7 @@
 // 「/」命令菜单：基于 @tiptap/suggestion，菜单本身由 React 组件 SlashMenu 渲染。
 import { Extension, type Editor, type Range } from '@tiptap/core'
 import Suggestion, { type SuggestionProps } from '@tiptap/suggestion'
+import { expectNewMath } from './knowledge'
 
 export interface SlashItem {
   title: string
@@ -54,6 +55,10 @@ export function buildItems(pickFile: FilePicker, openAI?: (editor: Editor) => vo
     { title: '引用', hint: '引用一段话', icon: '❝', keywords: ['quote', 'yy'], run: (e, r) => e.chain().focus().deleteRange(r).toggleBlockquote().run() },
     { title: '代码块', hint: '等宽代码', icon: '</>', keywords: ['code', 'dm'], run: (e, r) => e.chain().focus().deleteRange(r).toggleCodeBlock().run() },
     { title: '表格', hint: '3 × 3 表格', icon: '▦', keywords: ['table', 'bg'], run: (e, r) => e.chain().focus().deleteRange(r).insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run() },
+    { title: '页面链接', hint: '输入 [[ 链接到其他页面', icon: '↗', keywords: ['link', 'page', 'ym', 'lj', '[['], run: (e, r) => e.chain().focus().deleteRange(r).insertContent('[[').run() },
+    { title: '公式块', hint: 'LaTeX 数学公式（$$）', icon: '∑', keywords: ['math', 'latex', 'formula', 'gs'], run: (e, r) => { expectNewMath(); e.chain().focus().deleteRange(r).insertContent({ type: 'mathBlock', attrs: { latex: '' } }).run() } },
+    { title: '行内公式', hint: '段落中的公式（$…$）', icon: '√', keywords: ['math', 'inline', 'latex', 'gs'], run: (e, r) => { expectNewMath(); e.chain().focus().deleteRange(r).insertContent({ type: 'mathInline', attrs: { latex: '' } }).run() } },
+    { title: 'Mermaid 图表', hint: '流程图、时序图、甘特图', icon: '⧉', keywords: ['mermaid', 'diagram', 'flow', 'chart', 'tb', 'lct'], run: (e, r) => e.chain().focus().deleteRange(r).insertContent({ type: 'codeBlock', attrs: { language: 'mermaid' }, content: [{ type: 'text', text: 'flowchart LR\n  A[提交申请] --> B{部门审批}\n  B -- 通过 --> C[财务复核]\n  B -- 驳回 --> A' }] }).run() },
     { title: '分割线', hint: '水平分隔', icon: '—', keywords: ['divider', 'hr', 'fgx'], run: (e, r) => e.chain().focus().deleteRange(r).setHorizontalRule().run() },
     { title: '图片', hint: '上传图片', icon: '🖼', keywords: ['image', 'picture', 'tp'], run: (e, r) => { e.chain().focus().deleteRange(r).run(); pickFile(e, 'image') } },
     { title: '附件', hint: '上传任意文件', icon: '📎', keywords: ['file', 'attachment', 'fj'], run: (e, r) => { e.chain().focus().deleteRange(r).run(); pickFile(e, 'file') } },

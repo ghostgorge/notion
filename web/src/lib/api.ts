@@ -9,6 +9,90 @@ export interface User {
   created_at: string
   last_login_at: string | null
   auth_source?: 'local' | 'ldap' | 'oidc'
+  mfa_enabled?: boolean
+}
+
+export interface Me extends User {
+  mfa_setup_required?: boolean
+  password_expired?: boolean
+  token?: string | null
+}
+
+export interface LoginResult {
+  token: string | null
+  user: User | null
+  mfa_required: boolean
+}
+
+export interface OrgConfig {
+  watermark_enabled: boolean
+  watermark_text: string
+  share_enabled: boolean
+  share_max_days: number
+  share_require_password: boolean
+  mfa_required: 'none' | 'admins' | 'all'
+}
+
+export interface OrgSettings extends OrgConfig {
+  password_policy: string
+}
+
+export interface LicenseStatus {
+  licensed: boolean
+  expired?: boolean
+  error?: string
+  enforce: boolean
+  active_users: number
+  seat_limit: number | null
+  edition_name: string
+  customer?: string
+  edition?: string
+  seats?: number
+  issued_at?: string
+  expires_at?: string | null
+  days_left?: number
+  license_id?: string
+}
+
+export interface AdminOverview {
+  users: { total: number; active: number; admins: number; seen_7d: number; mfa_enabled: number; locked: number }
+  content: { pages: number; docs: number; databases: number; created_7d: number; edited_7d: number }
+  files: { count: number; bytes: number }
+  jobs: { queued: number; running: number; failed: number }
+  shares: { active: number }
+  activity: { day: string; users: number }[]
+  license: LicenseStatus
+  version: string
+}
+
+export interface ShareLink {
+  id: string
+  page_id: string
+  token: string
+  url: string
+  created_at: string
+  expires_at: string | null
+  has_password: boolean
+  include_children: boolean
+  allow_download: boolean
+  view_count: number
+  last_viewed_at: string | null
+  active: boolean
+}
+
+export interface PublicShare {
+  app_name: string
+  expires_at: string | null
+  locked: boolean
+  id?: string
+  root_id?: string
+  title?: string
+  icon?: string | null
+  updated_at?: string
+  html?: string
+  children?: { id: string; title: string; icon: string | null }[]
+  breadcrumb?: { id: string; title: string }[]
+  attachments?: { id: string; name: string; size: number; url: string }[]
 }
 
 export interface Page {
@@ -202,7 +286,45 @@ export interface SearchHit {
   updated_at: string
   file_id?: string | null
   file_name?: string | null
-  match?: 'keyword' | 'semantic' | 'both'
+  match?: 'keyword' | 'semantic' | 'both' | 'tag'
+}
+
+export interface PageRef {
+  id: string
+  title: string
+  icon: string | null
+  kind: 'doc' | 'database' | 'row'
+  snippet: string
+  updated_at: string
+}
+
+export interface GraphNode {
+  id: string
+  title: string
+  icon: string | null
+  kind: 'doc' | 'database' | 'row' | 'tag'
+  degree: number
+  tags?: string[]
+}
+
+export interface GraphData {
+  nodes: GraphNode[]
+  edges: { source: string; target: string; kind: 'link' | 'tag' }[]
+  truncated?: boolean
+}
+
+export interface TagCount {
+  name: string
+  count: number
+}
+
+/** 编辑器 JSON 节点（与后端 content.py 的结构一致） */
+export interface DocNode {
+  type: string
+  attrs?: Record<string, unknown>
+  content?: DocNode[]
+  text?: string
+  marks?: { type: string; attrs?: Record<string, unknown> }[]
 }
 
 export interface UploadedFile {
@@ -232,6 +354,8 @@ export interface PublicConfig {
   asr_enabled?: boolean
   ocr_enabled?: boolean
   semantic_search?: boolean
+  version?: string
+  password_policy?: string
 }
 
 export interface ApiToken {
@@ -346,7 +470,7 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
     payload = JSON.stringify(body)
   }
   const resp = await fetch(path, { method, headers, body: payload, credentials: 'same-origin' })
-  if (resp.status === 401 && !path.startsWith('/api/auth/login')) onUnauthorized()
+  if (resp.status === 401 && !path.startsWith('/api/auth/login') && !path.startsWith('/api/public/')) onUnauthorized()
   if (!resp.ok) {
     let message = `请求失败（${resp.status}）`
     try {
@@ -365,12 +489,36 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
 export const api = {
   config: () => request<PublicConfig>('GET', '/api/config'),
 
-  login: (email: string, password: string) =>
-    request<{ token: string; user: User }>('POST', '/api/auth/login', { email, password }),
+  login: (email: string, password: string, otp?: string) =>
+    request<LoginResult>('POST', '/api/auth/login', { email, password, ...(otp ? { otp } : {}) }),
   logout: () => request<void>('POST', '/api/auth/logout'),
-  me: () => request<User>('GET', '/api/auth/me'),
+  logoutAll: () => request<void>('POST', '/api/auth/logout-all'),
+  me: () => request<Me>('GET', '/api/auth/me'),
   updateMe: (body: { name?: string; old_password?: string; new_password?: string }) =>
-    request<User>('PATCH', '/api/auth/me', body),
+    request<Me>('PATCH', '/api/auth/me', body),
+  mfaSetup: () => request<{ secret: string; otpauth_uri: string; qr: string }>('POST', '/api/auth/2fa/setup'),
+  mfaEnable: (code: string) => request<{ recovery_codes: string[] }>('POST', '/api/auth/2fa/enable', { code }),
+  mfaDisable: (password: string, code: string) => request<void>('POST', '/api/auth/2fa/disable', { password, code }),
+  org: () => request<OrgConfig>('GET', '/api/org'),
+
+  adminOverview: () => request<AdminOverview>('GET', '/api/admin/overview'),
+  orgSettings: () => request<OrgSettings>('GET', '/api/admin/settings'),
+  saveOrgSettings: (body: Partial<OrgConfig>) => request<OrgSettings>('PUT', '/api/admin/settings', body),
+  license: () => request<LicenseStatus>('GET', '/api/admin/license'),
+  setLicense: (license: string) => request<LicenseStatus>('PUT', '/api/admin/license', { license }),
+  revokeSessions: (userId: string) => request<void>('POST', `/api/users/${userId}/revoke-sessions`),
+  resetMfa: (userId: string) => request<void>('POST', `/api/users/${userId}/reset-2fa`),
+  unlockUser: (userId: string) => request<void>('POST', `/api/users/${userId}/unlock`),
+
+  shares: (pageId: string) => request<ShareLink[]>('GET', `/api/pages/${pageId}/shares`),
+  createShare: (pageId: string, body: { expires_days?: number | null; password?: string; include_children: boolean; allow_download: boolean }) =>
+    request<ShareLink>('POST', `/api/pages/${pageId}/shares`, body),
+  revokeShare: (id: string) => request<void>('DELETE', `/api/shares/${id}`),
+  allShares: () => request<ShareLink[]>('GET', '/api/shares'),
+  publicShare: (token: string, page?: string | null) =>
+    request<PublicShare>('GET', `/api/public/share/${encodeURIComponent(token)}${page ? `?page=${encodeURIComponent(page)}` : ''}`),
+  unlockShare: (token: string, password: string) =>
+    request<{ ok: boolean }>('POST', `/api/public/share/${encodeURIComponent(token)}/unlock`, { password }),
 
   users: () => request<User[]>('GET', '/api/users'),
   createUser: (body: { email: string; name: string; password: string; role: string }) =>
@@ -484,6 +632,34 @@ export const api = {
     return request<{ total: number; items: AuditEntry[] }>('GET', `/api/audit-logs?${q}`)
   },
   auditActions: () => request<string[]>('GET', '/api/audit-logs/actions'),
+
+  backlinks: (pageId: string) => request<{ links: PageRef[]; mentions: PageRef[] }>('GET', `/api/pages/${pageId}/backlinks`),
+  graph: (opts: { pageId?: string; depth?: number; tags?: boolean; orphans?: boolean } = {}) => {
+    const q = new URLSearchParams()
+    if (opts.pageId) q.set('page_id', opts.pageId)
+    if (opts.depth) q.set('depth', String(opts.depth))
+    if (opts.tags) q.set('tags', 'true')
+    if (opts.orphans === false) q.set('orphans', 'false')
+    return request<GraphData>('GET', `/api/graph?${q}`)
+  },
+  tags: () => request<TagCount[]>('GET', '/api/tags'),
+  tagPages: (name: string) => request<PageRef[]>('GET', `/api/tags/${name.split('/').map(encodeURIComponent).join('/')}`),
+  suggestLinks: (q: string) => request<PageRef[]>('GET', `/api/links/suggest?q=${encodeURIComponent(q)}`),
+  resolveLinks: (ids: string[]) =>
+    request<Record<string, { title: string; icon: string | null; kind: string }>>('POST', '/api/links/resolve', { ids }),
+  convertMarkdown: (markdown: string) => request<{ nodes: DocNode[] }>('POST', '/api/markdown/convert', { markdown }),
+  dailyNote: (date?: string) => request<Page>('POST', '/api/daily', date ? { date } : {}),
+  pageContent: (pageId: string, format: 'markdown' | 'html' | 'text' = 'markdown') =>
+    request<{ content: string }>('GET', `/api/pages/${pageId}/content?format=${format}`),
+  replaceContent: (pageId: string, content: string) =>
+    request<{ content: string }>('POST', `/api/pages/${pageId}/content`, { content, format: 'markdown', mode: 'replace' }),
+  importVault: (file: File, parentId?: string | null, isPrivate = false) => {
+    const form = new FormData()
+    form.append('file', file)
+    if (parentId) form.append('parent_id', parentId)
+    form.append('private', String(isPrivate))
+    return request<Page>('POST', '/api/import/vault', form)
+  },
 
   summarize: (pageId: string) => request<{ content: string }>('POST', `/api/ai/pages/${pageId}/summarize`),
 }

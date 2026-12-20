@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { api, type UploadedFile } from '../lib/api'
-import { relativeTime } from '../lib/util'
+import { relativeTime, copyText } from '../lib/util'
 import Modal from './Modal'
 
 const STATUS: Record<UploadedFile['status'], string> = {
@@ -94,7 +94,7 @@ export default function AttachmentsDialog({ pageId, canEdit, onClose }: { pageId
         </div>
         <pre className="extracted-text">{viewing.text || '（没有识别出文字）'}</pre>
         <div className="form-actions">
-          <button className="btn" onClick={() => navigator.clipboard?.writeText(viewing.text)}>
+          <button className="btn" onClick={() => copyText(viewing.text)}>
             复制
           </button>
           {canEdit && viewing.text && (

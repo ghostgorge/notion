@@ -15,7 +15,7 @@ type DropMode = 'before' | 'after' | 'inside'
 
 type Open = (d: DialogName, t?: NewTarget) => void
 
-export default function Sidebar({ open, onCollapse }: { open: Open; onCollapse: () => void }) {
+export default function Sidebar({ open, onCollapse, onDaily }: { open: Open; onCollapse: () => void; onDaily: () => void }) {
   const { user, logout, config } = useAuth()
   const { tree, privateTree, sharedTree, favorites, refresh } = usePages()
   const [dragId, setDragId] = useState<string | null>(null)
@@ -75,6 +75,8 @@ export default function Sidebar({ open, onCollapse }: { open: Open; onCollapse: 
               </div>
             </div>
             <button onClick={() => { setMenuOpen(false); open('settings') }}>设置与成员</button>
+            <button onClick={() => { setMenuOpen(false); open('appearance') }}>外观与写作</button>
+            <button onClick={() => { setMenuOpen(false); open('palette') }}>命令面板<kbd>Ctrl Shift P</kbd></button>
             <button onClick={logout}>退出登录</button>
           </div>
         )}
@@ -85,6 +87,11 @@ export default function Sidebar({ open, onCollapse }: { open: Open; onCollapse: 
           <span className="nav-icon">⌕</span>搜索<kbd>Ctrl K</kbd>
         </button>
         <HomeButton />
+        <button onClick={onDaily} title="打开（或创建）今天的笔记，Alt + D">
+          <span className="nav-icon">📅</span>今日笔记
+        </button>
+        <NavButton path="/graph" icon="🕸" label="关系图谱" />
+        <NavButton path="/tags" icon="🏷" label="标签" />
         {config?.ai_enabled && (
           <button onClick={() => open('ask')}>
             <span className="nav-icon">✨</span>知识问答
@@ -164,6 +171,16 @@ function HomeButton() {
   return (
     <button onClick={() => navigate('/')}>
       <span className="nav-icon">⌂</span>首页
+    </button>
+  )
+}
+
+function NavButton({ path, icon, label }: { path: string; icon: string; label: string }) {
+  const navigate = useNavigate()
+  return (
+    <button onClick={() => navigate(path)}>
+      <span className="nav-icon">{icon}</span>
+      {label}
     </button>
   )
 }

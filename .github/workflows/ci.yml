@@ -1,0 +1,84 @@
+name: CI
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    name: 后端测试
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: weimian
+          POSTGRES_PASSWORD: weimian
+          POSTGRES_DB: weimian_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U weimian -d weimian_test"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: server/requirements*.txt
+      - name: 安装文件解析工具
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends poppler-utils tesseract-ocr tesseract-ocr-chi-sim ffmpeg
+      - run: pip install -r requirements-dev.txt
+      - name: 数据库迁移可以从零执行到最新
+        env:
+          DATABASE_URL: postgresql+asyncpg://weimian:weimian@localhost:5432/weimian_test
+          SECRET_KEY: ci-secret-key-ci-secret-key-0123456789
+        run: alembic upgrade head && alembic downgrade 0005 && alembic upgrade head
+      - name: pytest
+        env:
+          TEST_DATABASE_URL: postgresql+asyncpg://weimian:weimian@localhost:5432/weimian_test
+        run: python -m pytest -q tests
+
+  frontend:
+    name: 前端类型检查与构建
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - run: npm run build
+
+  images:
+    name: 镜像构建
+    runs-on: ubuntu-24.04
+    needs: [backend, frontend]
+    steps:
+      - uses: actions/checkout@v4
+      - name: 构建 api / worker / web 镜像
+        run: |
+          mkdir -p server/certs web/certs
+          docker build -t weimian/server:ci server
+          docker build -t weimian/worker:ci -f server/Dockerfile.worker server
+          docker build -t weimian/web:ci web
+      - name: Nginx 配置语法检查
+        run: |
+          docker run --rm -e MAX_UPLOAD_MB=200 --add-host api:127.0.0.1 --add-host collab:127.0.0.1 \
+            --entrypoint sh weimian/web:ci -c '/docker-entrypoint.d/20-envsubst-on-templates.sh && sed -i "s/ resolve;/;/; s/resolver 127.0.0.11.*//" /etc/nginx/conf.d/default.conf && nginx -t'

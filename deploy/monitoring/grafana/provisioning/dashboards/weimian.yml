@@ -1,0 +1,7 @@
+apiVersion: 1
+providers:
+  - name: 位面
+    folder: 位面
+    type: file
+    options:
+      path: /var/lib/grafana/dashboards

@@ -7,7 +7,7 @@ from fastapi import HTTPException
 from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from . import collab_client
+from . import collab_client, links
 from .content import json_to_doc, markdown_to_json
 from .dbschema import default_schema, validate_schema
 from .models import DatabaseView, Page, PageContent, PagePermission, User
@@ -70,16 +70,18 @@ def page_out(page: Page, resolver: Resolver | None = None, level: str | None = N
     return out
 
 
-def set_content(session: AsyncSession, page_id: uuid.UUID, nodes: list[dict] | None, ydoc: bytes | None = None) -> None:
-    """为新建页面写入初始正文（此时还没有人在编辑，直接写库）。"""
+def set_content(session: AsyncSession, page_id: uuid.UUID, nodes: list[dict] | None, ydoc: bytes | None = None):
+    """为新建页面写入初始正文（此时还没有人在编辑，直接写库）。返回 Yjs 文档（没有正文时为 None）。"""
     if ydoc is not None:
         doc = doc_from_state(ydoc)
         session.add(PageContent(page_id=page_id, ydoc=ydoc, text=extract_text(doc)))
-    elif nodes:
+        return doc
+    if nodes:
         doc = json_to_doc(nodes)
         session.add(PageContent(page_id=page_id, ydoc=doc.get_update(), text=extract_text(doc)))
-    else:
-        session.add(PageContent(page_id=page_id, text=""))
+        return doc
+    session.add(PageContent(page_id=page_id, text=""))
+    return None
 
 
 async def new_page(
@@ -113,7 +115,9 @@ async def new_page(
     await session.flush()
     if private:
         session.add(PagePermission(page_id=page.id, subject_type="user", subject_id=user.id, level="full"))
-    set_content(session, page.id, nodes, ydoc)
+    doc = set_content(session, page.id, nodes, ydoc)
+    if doc is not None:
+        await links.sync_doc(session, page.id, doc)
     return page
 
 
