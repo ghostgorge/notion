@@ -1,0 +1,35 @@
+# 时间点恢复（PITR）：持续归档 PostgreSQL 的预写日志（WAL），配合定期基础备份，
+# 可以把数据库恢复到任意时刻（例如误删数据之前的一分钟），丢失的数据不超过 ARCHIVE_TIMEOUT 秒。
+#
+# 启用：
+#   1. .env 中设置 PITR_DIR=/data/weimian-pitr（建议放在单独的磁盘或网络存储上）
+#      并在 COMPOSE_FILE 末尾加上 :docker-compose.pitr.yml
+#   2. docker compose up -d postgres
+#   3. 立即做一次基础备份：./scripts/pitr-basebackup.sh（之后用 cron 每天执行）
+#   4. 恢复：./scripts/pitr-restore.sh "2026-12-20 10:30:00"
+services:
+  postgres:
+    # 启动前准备归档目录（官方镜像的入口程序以 root 运行，随后切换为 postgres 用户）
+    entrypoint:
+      - sh
+      - -c
+      - mkdir -p /pitr/wal /pitr/base && chown postgres:postgres /pitr /pitr/wal /pitr/base && exec docker-entrypoint.sh "$$@"
+      - --
+    command:
+      - postgres
+      - -c
+      - max_connections=200
+      - -c
+      - shared_buffers=512MB
+      - -c
+      - effective_cache_size=2GB
+      - -c
+      - wal_level=replica
+      - -c
+      - archive_mode=on
+      - -c
+      - archive_command=test ! -f /pitr/wal/%f && cp %p /pitr/wal/%f.tmp && mv /pitr/wal/%f.tmp /pitr/wal/%f
+      - -c
+      - archive_timeout=${ARCHIVE_TIMEOUT:-300}
+    volumes:
+      - ${PITR_DIR:-./backups/pitr}:/pitr

@@ -199,6 +199,11 @@ async def provision(session: AsyncSession, ident: ExternalIdentity) -> User:
     if user is None:
         if not s.sso_auto_create:
             raise SSOError("账号尚未开通，请联系管理员")
+        from . import seats
+        try:
+            await seats.ensure_seat(session)
+        except Exception as exc:  # noqa: BLE001  座席已满
+            raise SSOError("授权座席已满，请联系管理员") from exc
         user = User(
             id=uuid.uuid4(), email=ident.email, name=ident.name, role="member",
             # 外部账号不能使用本地密码登录：写入一个随机密码的哈希

@@ -16,6 +16,7 @@ import TemplatesDialog from './TemplatesDialog'
 import ImportDialog from './ImportDialog'
 import NotificationsDialog from './NotificationsDialog'
 import AskDialog from './AskDialog'
+import { OrgWatermark, SecurityGate } from './Security'
 
 export type DialogName = 'search' | 'trash' | 'settings' | 'templates' | 'import' | 'notifications' | 'ask' | 'palette' | 'appearance' | null
 
@@ -148,6 +149,8 @@ export default function Layout() {
         {dialog === 'palette' && <CommandPalette onClose={close} />}
         {dialog === 'appearance' && <AppearanceDialog onClose={close} />}
         <LinkPreview />
+        <OrgWatermark />
+        <SecurityGate />
       </div>
     </UIContext.Provider>
   )

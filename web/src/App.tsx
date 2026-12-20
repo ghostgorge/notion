@@ -7,6 +7,7 @@ import Home from './components/Home'
 import PageView from './components/PageView'
 import GraphPage from './components/GraphView'
 import TagsView from './components/TagsView'
+import SharePage from './components/SharePage'
 
 function Gate() {
   const { user, loading } = useAuth()
@@ -30,9 +31,18 @@ function Gate() {
 export default function App() {
   return (
     <BrowserRouter>
-      <AuthProvider>
-        <Gate />
-      </AuthProvider>
+      <Routes>
+        {/* 对外分享页面不需要登录 */}
+        <Route path="s/:token" element={<SharePage />} />
+        <Route
+          path="*"
+          element={
+            <AuthProvider>
+              <Gate />
+            </AuthProvider>
+          }
+        />
+      </Routes>
     </BrowserRouter>
   )
 }

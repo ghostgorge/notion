@@ -2,8 +2,9 @@ import { useEffect, useMemo, useState } from 'react'
 import { api, atLeast, LEVEL_NAMES, type Group, type Level, type PermissionEntry, type Sharing, type User } from '../lib/api'
 import { useAuth } from '../lib/auth'
 import { usePages } from '../lib/pages'
-import { colorFor, initials, pageTitle } from '../lib/util'
+import { colorFor, initials, pageTitle, copyText } from '../lib/util'
 import Modal from './Modal'
+import ExternalShare from './ExternalShare'
 
 const LEVELS: Exclude<Level, 'none'>[] = ['view', 'comment', 'edit', 'full']
 
@@ -170,14 +171,15 @@ export default function ShareDialog({ pageId, onClose, onChanged }: { pageId: st
           )}
           {!canManage && <p className="muted small">你的权限为「{LEVEL_NAMES[sharing.my_level]}」，需要「完全控制」才能修改共享设置。</p>}
           {error && <div className="form-error">{error}</div>}
+          <ExternalShare pageId={pageId} canManage={canManage} />
           <div className="form-actions">
             <button
               className="btn"
               onClick={() => {
-                navigator.clipboard?.writeText(`${location.origin}/p/${pageId}`)
+                copyText(`${location.origin}/p/${pageId}`)
               }}
             >
-              复制链接
+              复制内部链接
             </button>
             {canManage && (
               <button className="btn primary" disabled={!dirty || saving} onClick={save}>

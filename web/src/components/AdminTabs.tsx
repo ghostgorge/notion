@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useState, type FormEvent } from 'react'
 import { api, download, type ApiToken, type AuditEntry, type Webhook, type WebhookDelivery } from '../lib/api'
 import { usePages } from '../lib/pages'
-import { pageTitle, relativeTime } from '../lib/util'
+import { pageTitle, relativeTime, copyText } from '../lib/util'
 
 const fmt = (iso: string | null) => (iso ? new Date(iso).toLocaleString('zh-CN', { hour12: false }) : '—')
 
@@ -51,7 +51,7 @@ export function TokensTab() {
           <div>令牌已创建，只显示这一次，请立即复制保存：</div>
           <code className="token-value">{created.token}</code>
           <div className="row-actions">
-            <button className="btn small" onClick={() => navigator.clipboard?.writeText(created.token!)}>
+            <button className="btn small" onClick={() => copyText(created.token!)}>
               复制
             </button>
             <button className="btn small ghost" onClick={() => setCreated(null)}>
@@ -276,7 +276,7 @@ export function WebhooksTab() {
           <div className="hook-secret">
             <span className="muted small">签名密钥</span>
             <code>{h.secret}</code>
-            <button className="btn small ghost" onClick={() => navigator.clipboard?.writeText(h.secret)}>
+            <button className="btn small ghost" onClick={() => copyText(h.secret)}>
               复制
             </button>
             <button

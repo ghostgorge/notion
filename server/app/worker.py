@@ -21,10 +21,10 @@ import httpx
 from sqlalchemy import delete, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from . import automations, events, fileproc, semantic
+from . import automations, events, fileproc, metrics, semantic
 from .config import get_settings
 from .db import SessionLocal
-from .models import AuditLog, File, Job, Page, Webhook, WebhookDelivery
+from .models import AuditLog, File, Job, LoginThrottle, Page, Webhook, WebhookDelivery
 
 log = logging.getLogger("weimian.worker")
 
@@ -169,6 +169,7 @@ async def execute(job: Job) -> bool:
     if handler is None:
         error = f"未知的任务类型：{job.type}"
     else:
+        started = time.perf_counter()
         try:
             async with SessionLocal() as session:
                 await handler(session, job.payload)
@@ -176,6 +177,8 @@ async def execute(job: Job) -> bool:
         except Exception as exc:  # noqa: BLE001
             log.warning("job %s (%s) attempt %s failed: %s", job.id, job.type, job.attempts, exc)
             error = f"{type(exc).__name__}: {exc}"[:4000]
+        metrics.JOB_SECONDS.labels(job.type).observe(time.perf_counter() - started)
+    metrics.JOBS.labels(job.type, "ok" if error is None else "error").inc()
     async with SessionLocal() as session:
         now = datetime.now(UTC)
         if error is None:
@@ -215,6 +218,10 @@ async def maintenance() -> None:
         await session.execute(delete(Job).where(Job.status == "done", Job.finished_at < now - timedelta(days=7)))
         await session.execute(delete(Job).where(Job.status == "failed", Job.finished_at < now - timedelta(days=30)))
         await session.execute(delete(WebhookDelivery).where(WebhookDelivery.created_at < now - timedelta(days=30)))
+        # 过期的登录失败计数
+        await session.execute(delete(LoginThrottle).where(
+            LoginThrottle.window_start < now - timedelta(days=1),
+            (LoginThrottle.locked_until.is_(None)) | (LoginThrottle.locked_until < now)))
         if s.audit_retention_days > 0:
             await session.execute(delete(AuditLog).where(AuditLog.at < now - timedelta(days=s.audit_retention_days)))
         await session.commit()
@@ -276,5 +283,11 @@ async def main() -> None:
 
 
 if __name__ == "__main__":
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+    from . import logs
+
+    logs.setup(get_settings().log_format)
+    if get_settings().worker_metrics_port:
+        from prometheus_client import start_http_server
+
+        start_http_server(get_settings().worker_metrics_port)
     asyncio.run(main())

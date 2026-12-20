@@ -1,19 +1,21 @@
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react'
-import { api, setUnauthorizedHandler, tokenStore, type PublicConfig, type User } from './api'
+import { api, setUnauthorizedHandler, tokenStore, type Me, type PublicConfig } from './api'
 
 interface AuthState {
-  user: User | null
+  user: Me | null
   config: PublicConfig | null
   loading: boolean
-  login: (email: string, password: string) => Promise<void>
+  /** 返回 'mfa' 表示密码正确，还需要输入动态验证码 */
+  login: (email: string, password: string, otp?: string) => Promise<'ok' | 'mfa'>
+  refresh: () => Promise<void>
   logout: () => Promise<void>
-  setUser: (u: User) => void
+  setUser: (u: Me) => void
 }
 
 const AuthContext = createContext<AuthState | null>(null)
 
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const [user, setUser] = useState<User | null>(null)
+  const [user, setUser] = useState<Me | null>(null)
   const [config, setConfig] = useState<PublicConfig | null>(null)
   const [loading, setLoading] = useState(true)
 
@@ -34,10 +36,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       .finally(() => setLoading(false))
   }, [])
 
-  const login = useCallback(async (email: string, password: string) => {
-    const res = await api.login(email, password)
+  const login = useCallback(async (email: string, password: string, otp?: string) => {
+    const res = await api.login(email, password, otp)
+    if (res.mfa_required || !res.token) return 'mfa' as const
     tokenStore.set(res.token)
-    setUser(res.user)
+    // 重新读取 /me：带上组织安全要求（必须启用双因素、密码过期）
+    setUser(await api.me().catch(() => res.user))
+    return 'ok' as const
+  }, [])
+
+  const refresh = useCallback(async () => {
+    setUser(await api.me())
   }, [])
 
   const logout = useCallback(async () => {
@@ -50,7 +59,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [])
 
   return (
-    <AuthContext.Provider value={{ user, config, loading, login, logout, setUser }}>{children}</AuthContext.Provider>
+    <AuthContext.Provider value={{ user, config, loading, login, refresh, logout, setUser }}>{children}</AuthContext.Provider>
   )
 }
 

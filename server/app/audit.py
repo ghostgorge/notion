@@ -11,12 +11,14 @@ from .models import AuditLog, User
 def client_ip(request: Request | None) -> str:
     if request is None:
         return ""
-    fwd = request.headers.get("x-forwarded-for", "")
-    if fwd:
-        return fwd.split(",")[0].strip()[:64]
+    # X-Real-IP 由我们自己的 Nginx 写入（$remote_addr），客户端无法伪造；
+    # X-Forwarded-For 的第一段可以被客户端随意填写，只取最后一段（最近一跳代理看到的地址）
     real = request.headers.get("x-real-ip")
     if real:
-        return real[:64]
+        return real.strip()[:64]
+    fwd = request.headers.get("x-forwarded-for", "")
+    if fwd:
+        return fwd.split(",")[-1].strip()[:64]
     return (request.client.host if request.client else "")[:64]
 
 

@@ -1,4 +1,5 @@
 // 编辑器中的写作助手：选中文字后润色 / 纠错 / 缩写 / 扩写 / 翻译 / 摘要，或在光标处续写、生成大纲。
+import { copyText } from '../lib/util'
 import type { Editor } from '@tiptap/react'
 import { useEffect, useRef, useState } from 'react'
 import { renderMarkdown } from '../lib/markdown'
@@ -188,7 +189,7 @@ export default function AIWriter({ editor, pageTitle }: { editor: Editor; pageTi
                     重新生成
                   </button>
                 )}
-                <button className="btn small ghost" onClick={() => navigator.clipboard?.writeText(result)}>
+                <button className="btn small ghost" onClick={() => copyText(result)}>
                   复制
                 </button>
                 <button className="btn small ghost" onClick={() => aiStore.close()}>

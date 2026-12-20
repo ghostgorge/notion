@@ -1,0 +1,652 @@
+{
+  "title": "位面 · 运行概况",
+  "uid": "weimian-overview",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "30s",
+  "time": {
+    "from": "now-6h",
+    "to": "now"
+  },
+  "timezone": "browser",
+  "tags": [
+    "weimian"
+  ],
+  "panels": [
+    {
+      "type": "stat",
+      "title": "服务在线",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "weimian-prom"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 4,
+        "h": 4
+      },
+      "targets": [
+        {
+          "expr": "sum(up{job=~\"weimian-.*\"})",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "weimian-prom"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "colorMode": "value"
+      },
+      "id": 1
+    },
+    {
+      "type": "stat",
+      "title": "启用账号",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "weimian-prom"
+      },
+      "gridPos": {
+        "x": 4,
+        "y": 0,
+        "w": 4,
+        "h": 4
+      },
+      "targets": [
+        {
+          "expr": "weimian_users_active",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "weimian-prom"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "colorMode": "value"
+      },
+      "id": 2
+    },
+    {
+      "type": "stat",
+      "title": "24 小时登录",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "weimian-prom"
+      },
+      "gridPos": {
+        "x": 8,
+        "y": 0,
+        "w": 4,
+        "h": 4
+      },
+      "targets": [
+        {
+          "expr": "weimian_users_login_24h",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "weimian-prom"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "colorMode": "value"
+      },
+      "id": 3
+    },
+    {
+      "type": "stat",
+      "title": "协同连接",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "weimian-prom"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 4,
+        "h": 4
+      },
+      "targets": [
+        {
+          "expr": "weimian_collab_connections",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "weimian-prom"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "colorMode": "value"
+      },
+      "id": 4
+    },
+    {
+      "type": "stat",
+      "title": "编辑中的页面",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "weimian-prom"
+      },
+      "gridPos": {
+        "x": 16,
+        "y": 0,
+        "w": 4,
+        "h": 4
+      },
+      "targets": [
+        {
+          "expr": "weimian_collab_rooms",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "weimian-prom"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "colorMode": "value"
+      },
+      "id": 5
+    },
+    {
+      "type": "stat",
+      "title": "任务排队时长",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "weimian-prom"
+      },
+      "gridPos": {
+        "x": 20,
+        "y": 0,
+        "w": 4,
+        "h": 4
+      },
+      "targets": [
+        {
+          "expr": "weimian_job_queue_lag_seconds",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "weimian-prom"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "colorMode": "value"
+      },
+      "id": 6
+    },
+    {
+      "type": "timeseries",
+      "title": "请求量（每秒）",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "weimian-prom"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 4,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "expr": "sum(rate(weimian_http_requests_total[1m]))",
+          "legendFormat": "全部",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "weimian-prom"
+          }
+        },
+        {
+          "expr": "sum(rate(weimian_http_requests_total{status=~\"5..\"}[1m]))",
+          "legendFormat": "5xx 错误",
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "weimian-prom"
+          }
+        },
+        {
+          "expr": "sum(rate(weimian_http_requests_total{status=~\"4..\"}[1m]))",
+          "legendFormat": "4xx",
+          "refId": "C",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "weimian-prom"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps"
+        },
+        "overrides": []
+      },
+      "id": 7
+    },
+    {
+      "type": "timeseries",
+      "title": "响应耗时",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "weimian-prom"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 4,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.5, sum by (le) (rate(weimian_http_request_duration_seconds_bucket[5m])))",
+          "legendFormat": "P50",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "weimian-prom"
+          }
+        },
+        {
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(weimian_http_request_duration_seconds_bucket[5m])))",
+          "legendFormat": "P95",
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "weimian-prom"
+          }
+        },
+        {
+          "expr": "histogram_quantile(0.99, sum by (le) (rate(weimian_http_request_duration_seconds_bucket[5m])))",
+          "legendFormat": "P99",
+          "refId": "C",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "weimian-prom"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "id": 8
+    },
+    {
+      "type": "timeseries",
+      "title": "最慢的接口（P95）",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "weimian-prom"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 12,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "expr": "topk(8, histogram_quantile(0.95, sum by (le, route) (rate(weimian_http_request_duration_seconds_bucket[5m]))))",
+          "legendFormat": "{{route}}",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "weimian-prom"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "id": 9
+    },
+    {
+      "type": "timeseries",
+      "title": "最繁忙的接口",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "weimian-prom"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 12,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "expr": "topk(8, sum by (route) (rate(weimian_http_requests_total[5m])))",
+          "legendFormat": "{{route}}",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "weimian-prom"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps"
+        },
+        "overrides": []
+      },
+      "id": 10
+    },
+    {
+      "type": "timeseries",
+      "title": "协同编辑",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "weimian-prom"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 20,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "expr": "weimian_collab_connections",
+          "legendFormat": "连接数",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "weimian-prom"
+          }
+        },
+        {
+          "expr": "weimian_collab_rooms",
+          "legendFormat": "页面数",
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "weimian-prom"
+          }
+        },
+        {
+          "expr": "weimian_collab_queued_messages",
+          "legendFormat": "待发送消息",
+          "refId": "C",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "weimian-prom"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none"
+        },
+        "overrides": []
+      },
+      "id": 11
+    },
+    {
+      "type": "timeseries",
+      "title": "后台任务",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "weimian-prom"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 20,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "expr": "sum by (type) (rate(weimian_jobs_total[5m]))",
+          "legendFormat": "{{type}}",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "weimian-prom"
+          }
+        },
+        {
+          "expr": "sum(rate(weimian_jobs_total{result=\"error\"}[5m]))",
+          "legendFormat": "失败",
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "weimian-prom"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops"
+        },
+        "overrides": []
+      },
+      "id": 12
+    },
+    {
+      "type": "timeseries",
+      "title": "后台任务队列",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "weimian-prom"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 28,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "expr": "weimian_jobs",
+          "legendFormat": "{{status}}",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "weimian-prom"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none"
+        },
+        "overrides": []
+      },
+      "id": 13
+    },
+    {
+      "type": "timeseries",
+      "title": "数据库连接",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "weimian-prom"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 28,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "expr": "sum by (state) (pg_stat_activity_count)",
+          "legendFormat": "{{state}}",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "weimian-prom"
+          }
+        },
+        {
+          "expr": "max(pg_settings_max_connections)",
+          "legendFormat": "上限",
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "weimian-prom"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none"
+        },
+        "overrides": []
+      },
+      "id": 14
+    },
+    {
+      "type": "timeseries",
+      "title": "数据库大小",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "weimian-prom"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 36,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "expr": "pg_database_size_bytes{datname!~\"template.*|postgres\"}",
+          "legendFormat": "{{datname}}",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "weimian-prom"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes"
+        },
+        "overrides": []
+      },
+      "id": 15
+    },
+    {
+      "type": "timeseries",
+      "title": "数据库事务",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "weimian-prom"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 36,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "expr": "sum(rate(pg_stat_database_xact_commit[5m]))",
+          "legendFormat": "提交",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "weimian-prom"
+          }
+        },
+        {
+          "expr": "sum(rate(pg_stat_database_xact_rollback[5m]))",
+          "legendFormat": "回滚",
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "weimian-prom"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops"
+        },
+        "overrides": []
+      },
+      "id": 16
+    }
+  ]
+}

@@ -39,24 +39,25 @@ from pycrdt import (
     merge_updates,
     read_message,
 )
-from sqlalchemy import update
+from sqlalchemy import select, update
 from sqlalchemy.dialects.postgresql import insert
 
-from . import events, links, semantic
+from . import events, links, logs, semantic
 from .collab_client import internal_token
 from .config import get_settings
 from .content import write_json
 from .db import SessionLocal, engine
 from .models import Page, PageContent, User
 from .permissions import at_least, page_level, subject_for
-from .security import COOKIE_NAME, decode_token
+from .security import COOKIE_NAME, decode_claims, token_valid_for
 from .versions import snapshot
 from .ydoc_utils import doc_from_state, extract_text
 
 log = logging.getLogger("weimian.collab")
-logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+logs.setup(get_settings().log_format)
 
 MAX_QUEUE = 2000  # 单个连接允许积压的消息数
+SESSION_CHECK_SECONDS = 30  # 复核已建立连接的会话是否仍然有效
 BATCH = 256  # 发送协程一次最多取出的消息数
 SNAPSHOT_INTERVAL = 600  # 编辑过程中自动保存历史版本的间隔（秒）
 _SYNC = YMessageType.SYNC
@@ -117,9 +118,10 @@ async def save_snapshot(page_id: uuid.UUID, doc: Doc, user_id: uuid.UUID | None)
 class Connection:
     """一个 WebSocket 连接。push() 只入队，真正的发送由 writer() 协程完成。"""
 
-    def __init__(self, user_id: uuid.UUID | None = None, readonly: bool = False):
+    def __init__(self, user_id: uuid.UUID | None = None, readonly: bool = False, token_version: int = 0):
         self.user_id = user_id
         self.readonly = readonly
+        self.token_version = token_version
         self.queue: asyncio.Queue[bytes | None] = asyncio.Queue()
         self.closed = False
         self.awareness_ids: set[int] = set()
@@ -360,14 +362,15 @@ def _token_from_scope(scope: dict) -> str | None:
 async def authorize(scope: dict) -> tuple[uuid.UUID, str] | None:
     """校验登录令牌、页面与权限；通过时返回 (用户 ID, 权限级别)。"""
     token = _token_from_scope(scope)
-    user_id = decode_token(token) if token else None
+    claims = decode_claims(token) if token else None
     page_id = page_id_from_path(scope.get("path", ""))
-    if user_id is None or page_id is None:
+    if claims is None or page_id is None:
         return None
+    user_id, version = claims
     async with SessionLocal() as session:
         user = await session.get(User, user_id)
         page = await session.get(Page, page_id)
-        if not (user and user.is_active and page and page.deleted_at is None):
+        if not (token_valid_for(user, version) and page and page.deleted_at is None):
             return None
         level = await page_level(session, await subject_for(session, user), page_id)
         if not at_least(level, "view"):
@@ -393,12 +396,40 @@ class CollabApp:
     def __init__(self) -> None:
         self.manager = RoomManager()
         self._flusher: asyncio.Task | None = None
+        self._sessions: asyncio.Task | None = None
 
     async def _flush_loop(self) -> None:
         interval = get_settings().collab_flush_interval
         while True:
             await asyncio.sleep(interval)
             await self.manager.flush_all()
+
+    async def _session_loop(self) -> None:
+        """定期复核已建立的连接：账号被停用、修改密码或被强制下线后，断开其协同连接。"""
+        while True:
+            await asyncio.sleep(SESSION_CHECK_SECONDS)
+            try:
+                await self.revoke_stale_sessions()
+            except Exception:  # noqa: BLE001  数据库暂时不可用时下次再查
+                log.warning("会话复核失败", exc_info=True)
+
+    async def revoke_stale_sessions(self) -> int:
+        conns = [c for r in self.manager.rooms.values() for c in r.conns if c.user_id and not c.closed]
+        if not conns:
+            return 0
+        async with SessionLocal() as session:
+            rows = await session.execute(
+                select(User.id, User.token_version, User.is_active).where(User.id.in_({c.user_id for c in conns}))
+            )
+            valid = {uid: (ver or 0) for uid, ver, active in rows if active}
+        closed = 0
+        for c in conns:
+            if valid.get(c.user_id) != c.token_version:
+                c.close()
+                closed += 1
+        if closed:
+            log.info("已断开 %s 个失效会话的协同连接", closed)
+        return closed
 
     async def serve(self, scope, receive, send) -> None:
         message = await receive()
@@ -412,7 +443,8 @@ class CollabApp:
         await send({"type": "websocket.accept"})
 
         room = await self.manager.acquire(page_id_from_path(scope["path"]))
-        conn = Connection(user_id, readonly=not at_least(level, "edit"))
+        claims = decode_claims(_token_from_scope(scope) or "")
+        conn = Connection(user_id, readonly=not at_least(level, "edit"), token_version=claims[1] if claims else 0)
         writer = asyncio.create_task(conn.writer(send))
         room.join(conn)
         try:
@@ -472,6 +504,18 @@ class CollabApp:
             if scope.get("path", "").startswith("/internal/"):
                 await self.internal(scope, receive, send)
                 return
+            if scope.get("path") == "/metrics":
+                from . import metrics
+
+                m = self.manager
+                lines = (metrics.gauge_lines("weimian_collab_rooms", "正在协同编辑的页面数", [({}, len(m.rooms))])
+                         + metrics.gauge_lines("weimian_collab_connections", "协同连接数", [({}, m.connections)])
+                         + metrics.gauge_lines("weimian_collab_queued_messages", "待发送的协同消息数", [({}, m.queued)]))
+                body = metrics.render(lines)
+                await send({"type": "http.response.start", "status": 200,
+                            "headers": [(b"content-type", metrics.CONTENT_TYPE.encode())]})
+                await send({"type": "http.response.body", "body": body})
+                return
             await _respond(send, 200, {
                 "status": "ok", "rooms": len(self.manager.rooms),
                 "connections": self.manager.connections, "queued": self.manager.queued,
@@ -481,11 +525,14 @@ class CollabApp:
                 message = await receive()
                 if message["type"] == "lifespan.startup":
                     self._flusher = asyncio.create_task(self._flush_loop())
+                    self._sessions = asyncio.create_task(self._session_loop())
                     log.info("协同服务已启动")
                     await send({"type": "lifespan.startup.complete"})
                 elif message["type"] == "lifespan.shutdown":
                     if self._flusher:
                         self._flusher.cancel()
+                    if self._sessions:
+                        self._sessions.cancel()
                     await self.manager.flush_all()
                     for room in list(self.manager.rooms.values()):
                         await self.manager.snapshot(room)

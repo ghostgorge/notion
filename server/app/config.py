@@ -9,6 +9,7 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     app_name: str = "位面"
+    app_version: str = "1.6.0"
     secret_key: str = "change-me"
     token_expire_hours: int = 24 * 7
     cookie_secure: bool = False
@@ -110,6 +111,29 @@ class Settings(BaseSettings):
     # 知识问答：检索的片段数量与上下文长度上限
     rag_top_k: int = 8
     rag_max_context_chars: int = 9000
+
+    # ---------------- 第六阶段：安全与运维 ----------------
+    # 密码策略：最小长度；至少包含几类字符（小写、大写、数字、符号）；有效期（天，0 表示不过期）
+    password_min_length: int = 8
+    password_min_classes: int = 2
+    password_max_age_days: int = 0
+    # 登录防暴力破解：同一账号在窗口期内失败 N 次后锁定；同一来源 IP 失败过多也会锁定
+    login_max_failures: int = 5
+    login_ip_max_failures: int = 30
+    login_window_minutes: int = 15
+    login_lock_minutes: int = 15
+    # 授权许可：许可文件路径（也可在「管理后台 → 授权」上传）；验签公钥（PEM，为空使用内置公钥）
+    license_file: str = ""
+    license_public_key: str = ""
+    # 为 true 时，未导入有效授权只允许 UNLICENSED_SEATS 个启用账号
+    license_enforce: bool = False
+    unlicensed_seats: int = 10
+    # 日志格式：text / json（接入 ELK、Loki 等日志平台时用 json）
+    log_format: str = "text"
+    # Prometheus 指标：/metrics 只在容器网络内可访问；设置后需要 Bearer 令牌
+    metrics_token: str = ""
+    # 后台任务进程的指标端口（0 关闭）
+    worker_metrics_port: int = 9101
 
     # 审计日志保留天数
     audit_retention_days: int = 365

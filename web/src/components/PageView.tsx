@@ -4,7 +4,7 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { api, atLeast, download, LEVEL_NAMES, type PageDetail } from '../lib/api'
 import { useAuth } from '../lib/auth'
 import { usePages } from '../lib/pages'
-import { initials, pageTitle, relativeTime } from '../lib/util'
+import { initials, pageTitle, relativeTime, copyText } from '../lib/util'
 import CollabEditor, { type Peer, type SyncStatus } from '../editor/CollabEditor'
 import DatabaseView from '../database/DatabaseView'
 import RowProperties from '../database/RowProperties'
@@ -108,7 +108,7 @@ export default function PageView() {
       { id: 'page-graph', group: '本页', title: '局部关系图谱', keywords: 'jbtp graph local', run: () => setPanel('graph') },
       { id: 'page-share', group: '本页', title: '共享与权限', keywords: 'gx share qx', run: () => setPanel('share') },
       { id: 'page-vault', group: '本页', title: '导出为 Markdown 库（zip）', keywords: 'dc export obsidian zip vault', run: () => download(`/api/pages/${pageId}/export/vault`) },
-      { id: 'page-link', group: '本页', title: '复制页面链接', keywords: 'fz copy link', run: () => navigator.clipboard?.writeText(location.href) },
+      { id: 'page-link', group: '本页', title: '复制页面链接', keywords: 'fz copy link', run: () => copyText(location.href) },
       { id: 'page-fav', group: '本页', title: detail.is_favorite ? '取消收藏' : '收藏本页', keywords: 'sc favorite', run: () => document.querySelector<HTMLButtonElement>('.page-bar .fav-btn')?.click() },
     ]
     if (isDoc)
@@ -314,7 +314,7 @@ export default function PageView() {
                 {canEdit && !isRow && <button onClick={toggleTemplate}>{detail.is_template ? '取消模板' : '🧩 设为模板'}</button>}
                 <button
                   onClick={() => {
-                    navigator.clipboard?.writeText(location.href)
+                    copyText(location.href)
                     setMenu(false)
                   }}
                 >
